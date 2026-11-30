@@ -66,6 +66,25 @@ def occurrence_index(rows, row):
 	return count
 
 
+EXCLUDED = "Excluded"
+EXCLUDE_REASONS = (
+	"Not a customer payment",
+	"Card / merchant settlement",
+	"Transfer between own accounts",
+	"Supplier refund or rebate",
+	"Unidentified - sent to Accounts",
+	"Split by Accounts (more than one contract)",
+	"Duplicate statement line",
+	"Other",
+)
+
+
+def _excluded_column():
+	"""7.1.7: excluded lines count as dealt with; older sites have no column until migrate."""
+	has_column = getattr(frappe.db, "has_column", None)
+	return "r.exclude_reason" if has_column and has_column("Loan Bank Reconciliation Item", "exclude_reason") else "NULL AS exclude_reason"
+
+
 def already_reconciled(doc_name, bank_account, transaction_date, amount, description, occurrence=0):
 	"""7.1.4: where this statement line was already dealt with in another reconciliation, else "".
 
@@ -77,10 +96,10 @@ def already_reconciled(doc_name, bank_account, transaction_date, amount, descrip
 	if not ident or not transaction_date:
 		return ""
 	rows = frappe.db.sql(
-		"""SELECT r.parent, r.idx, r.description, r.loan_repayment, r.credit_entry, r.fee_payment
+		"""SELECT r.parent, r.idx, r.description, r.loan_repayment, r.credit_entry, r.fee_payment, {excluded}
 		   FROM `tabLoan Bank Reconciliation Item` r JOIN `tabLoan Bank Reconciliation` p ON p.name = r.parent
 		   WHERE r.parent != %s AND p.bank_account = %s AND r.transaction_date = %s AND ABS(r.amount - %s) < 0.005
-		   ORDER BY p.creation, r.idx""",
+		   ORDER BY p.creation, r.idx""".format(excluded=_excluded_column()),
 		(doc_name or "", bank_account, transaction_date, amount), as_dict=True)
 	by_parent = {}
 	for r in rows:
@@ -95,6 +114,8 @@ def already_reconciled(doc_name, bank_account, transaction_date, amount, descrip
 				return f"Already held as credit ({parent}): {r.credit_entry}"
 			if r.fee_payment:
 				return f"Already paid fees ({parent}): {r.fee_payment}"
+			if r.get("exclude_reason"):
+				return f"Already excluded ({parent}): {r.exclude_reason}"
 	text = str(description or "").strip()
 	journals = frappe.db.sql(
 		"""SELECT name FROM `tabJournal Entry` WHERE docstatus = 1 AND posting_date = %s
@@ -564,6 +585,55 @@ def create_deposit_payment_entry(loan_application):
 
 
 CHECK_CUSTOMER = "Check customer (application number)"
+
+
+def reconciliation_status(doc):
+	"""7.1.7: Reconciled once every line is posted, excluded, from before cut-over or dealt with elsewhere."""
+	posted = sum(bool(r.loan_repayment or r.get("credit_entry") or r.get("fee_payment")) for r in doc.transactions)
+	open_rows = [r for r in doc.transactions if r.status not in ("Before cut-over (MYOB)", EXCLUDED)
+		and not str(r.status or "").startswith("Already ")]
+	settled = sum(bool(r.loan_repayment or r.get("credit_entry") or r.get("fee_payment")) for r in open_rows)
+	if not doc.transactions:
+		return posted, doc.status
+	return posted, ("Reconciled" if settled == len(open_rows) else "Partially Reconciled" if posted else doc.status)
+
+
+def exclude_rows(doc, row_names, reason, note=None):
+	"""7.1.7: set aside statement lines that are not customer payments, with a reason. Never posts anything."""
+	if reason not in EXCLUDE_REASONS:
+		frappe.throw(_("Choose a reason for excluding the lines."))
+	if reason == "Other" and not (note or "").strip():
+		frappe.throw(_("Add a note explaining why the lines are excluded."))
+	wanted, done, refused = set(row_names or []), 0, []
+	if not wanted:
+		frappe.throw(_("Tick the lines to exclude first."))
+	for row in doc.transactions:
+		if row.name not in wanted:
+			continue
+		if row.loan_repayment or row.get("credit_entry") or row.get("fee_payment"):
+			refused.append(f"row {row.idx} is already posted")
+			continue
+		row.update({"exclude_reason": reason, "exclude_note": (note or "").strip(), "selected": 0, "status": EXCLUDED,
+			"allocation": f"Excluded by {frappe.session.user} on {frappe.utils.today()}: {reason}" + (f" - {note.strip()}" if (note or "").strip() else "")})
+		done += 1
+	posted, status = reconciliation_status(doc)
+	doc.update({"created_repayments": posted, "status": status})
+	doc.save()
+	return {"excluded": done, "refused": refused, "status": doc.status}
+
+
+def include_rows(doc, row_names):
+	"""7.1.7: undo an exclusion; the line goes back to review."""
+	wanted, done = set(row_names or []), 0
+	for row in doc.transactions:
+		if row.name in wanted and (row.get("exclude_reason") or row.status == EXCLUDED):
+			row.update({"exclude_reason": None, "exclude_note": None, "allocation": None,
+				"status": "Ready" if row.loan and row.customer else "Unmatched"})
+			done += 1
+	posted, status = reconciliation_status(doc)
+	doc.update({"created_repayments": posted, "status": status})
+	doc.save()
+	return {"included": done, "status": doc.status}
 PRE_CUTOVER_ROLES = ("Finance Manager", "System Manager")
 
 
@@ -589,6 +659,11 @@ def loan_reconciliation(name, action, mapping=None, row_names=None):
 		return import_statement(doc, frappe.parse_json(mapping) if mapping else None)
 	if action == "create_repayments":
 		return create_repayments(doc, frappe.parse_json(row_names) if row_names else None)
+	if action == "exclude_rows":  # 7.1.7
+		values = frappe.parse_json(mapping) if mapping else {}
+		return exclude_rows(doc, frappe.parse_json(row_names) if row_names else [], values.get("reason"), values.get("note"))
+	if action == "include_rows":  # 7.1.7
+		return include_rows(doc, frappe.parse_json(row_names) if row_names else [])
 	frappe.throw(_("A valid reconciliation action is required."))
 
 
@@ -690,6 +765,10 @@ def create_repayments(doc, row_names=None):
 		# for every automatically-ready row.
 		if row.loan_repayment or row.get("credit_entry") or row.get("fee_payment") or (explicit_rows and row.name not in explicit_rows) or (not explicit_rows and not row.selected):
 			continue
+		if row.get("exclude_reason") or row.status == EXCLUDED:  # 7.1.7: set aside, never posted
+			row.selected = 0
+			skipped += 1
+			continue
 		pre_cutover = bool(row.transaction_date and getdate(row.transaction_date) < cutover)
 		if pre_cutover and not include_pre_cutover(doc):
 			row.update({"selected": 0, "status": "Before cut-over (MYOB)"})
@@ -699,6 +778,9 @@ def create_repayments(doc, row_names=None):
 		if not loan:
 			row.status = "Choose Loan"; skipped += 1
 			continue
+		if not row.customer:
+			# 7.1.7: a loan chosen directly brings its customer
+			row.customer = frappe.db.get_value("Loan", loan, "applicant")
 		if not row.customer:
 			row.update({"loan": None, "selected": 0, "status": "Unmatched"})
 			skipped += 1
@@ -751,7 +833,8 @@ def create_repayments(doc, row_names=None):
 			frappe.db.rollback(save_point="hp_bank_row")
 			row.status = "Error"; errors.append(f"{row.customer_card_id or row.name}: {str(error)[:120]}")
 	posted = sum(bool(row.loan_repayment or row.get("credit_entry") or row.get("fee_payment")) for row in doc.transactions)
-	open_rows = [row for row in doc.transactions if row.status != "Before cut-over (MYOB)" and not str(row.status or "").startswith("Already ")]
+	open_rows = [row for row in doc.transactions if row.status not in ("Before cut-over (MYOB)", EXCLUDED)
+		and not str(row.status or "").startswith("Already ")]
 	doc.update({"created_repayments": posted, "status": "Reconciled" if posted and posted == len(open_rows) else "Partially Reconciled"})
 	doc.save()
 	result = {"created": created, "skipped": skipped, "errors": errors[:10]}

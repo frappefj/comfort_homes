@@ -215,8 +215,8 @@ def test_ensure_lending_shortcuts_adds_once(ws):
 	doc.append = lambda table, values: doc[table].append(Row(values))
 	f.db.exists = Mock(return_value=True)
 	f.get_doc = Mock(return_value=doc)
-	assert module.ensure_lending_shortcuts() == ["Loan Bank Reconciliation"]
-	assert [s.label for s in doc.shortcuts] == ["Loan", "Loan Bank Reconciliation"]
+	assert module.ensure_lending_shortcuts() == ["Loan Bank Reconciliation", "Loan Corrections"]  # 7.1.7: corrections too
+	assert [s.label for s in doc.shortcuts] == ["Loan", "Loan Bank Reconciliation", "Loan Corrections"]
 	doc.save.assert_called_once_with(ignore_permissions=True)
 	doc.save.reset_mock()
 	assert module.ensure_lending_shortcuts() == [] and not doc.save.called

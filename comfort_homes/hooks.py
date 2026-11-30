@@ -17,6 +17,7 @@ doctype_js = {
 	"Loan": ["public/js/loan_temporary_repayment_tenure.js", "public/js/hp_service_fees.js", "public/js/hp_loan_settlement.js",
 		"public/js/hp_ppt.js"],
 	"Loan Repayment": "public/js/loan_repayment_store.js",
+	"HP Loan Correction": "public/js/hp_loan_correction.js",  # 7.1.7
     "Sales Invoice": "public/js/hp_service_fees.js",
 	"Co-Applicant": ["public/js/co_applicant_profile.js", "public/js/document_evidence.js", "public/js/hp_document_status.js", "public/js/co_applicant_back_link.js"],
 	"Loan Application": [
@@ -237,6 +238,11 @@ doc_events = {
 	},
 	"ToDo": {
 		"on_update": "comfort_homes.flexi_events.sync_prepared_by",  # 7.1: was a Server Script
+	},
+	# 7.1.7: guided loan correction and the correction log
+	"HP Loan Correction": {
+		"before_insert": "comfort_homes.hp_lending.hp_correction.before_insert",
+		"validate": "comfort_homes.hp_lending.hp_correction.validate",
 	},
 	# 7.1.6: readable reconciliation IDs, BREC-BSP-2026-0001
 	"Loan Bank Reconciliation": {

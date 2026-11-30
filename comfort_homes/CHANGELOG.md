@@ -1,5 +1,21 @@
 # Comfort Homes — Changelog
 
+## 0.0.7.1.7 — Comfort Homes 7.1.7 (loan corrections, reconciliation: choose the loan, Exclude, full width)
+
+**Needs install + migrate** (fixtures: new DocType *HP Loan Correction*; Loan Bank Reconciliation Item: Customer editable, *Excluded because* and *Exclusion note*; custom field *Corrected from loan* on Loan; reconciliation client script). Patch `retire_interim_site_changes` deletes the two interim devcom changes of 30-11-2026 (Property Setter *Loan Bank Reconciliation Item-customer-read_only*, Client Script *HP Recon Full Width Table*); the app now does both. After migrate a *Loan Corrections* shortcut is added to the Lending workspace. No accounts, no settings. Pinned files unchanged.
+
+- **HP Loan Correction** (`hp_lending/hp_correction.py`, Lending workspace → Loan Corrections). One record per correction: the loan, what was wrong, who found it and the audit reference, and the corrected terms. It is also the correction log for Audit (read-only for Auditor and Loan Reporter; never deleted). Kinds:
+  - *Record only*: nothing is posted; for details fixed by hand on the record or an adjustment Accounts posted.
+  - *Schedule (converted MYOB loan)*: wrong frequency, number of instalments or first instalment date. The receipts taken since cut-over are reversed, the schedule is rebuilt in place by the 7.1 engine (MYOB figures verified, receivable kept equal to Lending's principal), and the receipts are posted again in date order (instalments, fees, credit).
+  - *Reverse and rebook (devcom contract)*: wrong deposit, rate, term, frequency or first instalment date. Receipts, demands, interest releases, the gross booking, the disbursement and the loan are cancelled; the application's terms are corrected and its figures recalculated as on entry; a new loan is created and disbursed on the original date (gross booking posted again); the receipts are posted again on their original dates. The new loan shows *Corrected from loan*; both loans get a comment. A changed deposit needs the deposit receipt corrected first.
+  - **Preview** runs every step and rolls back, and shows the figures before and after (balance, overdue, credit, frequency, instalments, first due, instalment) and each step. **Approve** is by a Finance Manager or Director other than the person who raised it. **Apply** (Finance Manager) refuses if the loan changed after the preview. Reconciliation rows that pointed at the reversed receipts are re-pointed to the new postings.
+  - It will not run on a loan with a write-off, refund, settlement or penalty adjustment, or a closed loan; those need a person first. A changed price or goods (purchase items) is not corrected by the tool: record it and correct by hand.
+- **Repayment reconciliation**
+  - *Choose the loan directly*: with no customer matched, the Loan list shows all disbursed loans; choosing one fills the customer. The Customer field is editable too; posting still checks that the loan belongs to the customer.
+  - *Exclude ticked lines* (Actions): sets aside lines that are not customer payments with a reason (not a customer payment, card / merchant settlement, transfer between own accounts, supplier refund, unidentified – sent to Accounts, split by Accounts, duplicate statement line, other with a note). Excluded lines are never posted, don't count as open, and the reconciliation closes as *Reconciled* once every other line is posted. *Put excluded lines back* undoes it. The same line in a later statement import shows *Already excluded*.
+  - The Statement Credits table uses the full page width.
+- Tests: 629 (13 new in `test_v7_1_7.py`; one workspace test updated).
+
 ## 0.0.7.1.6 — Comfort Homes 7.1.6 (branch HP numbers, Bank PPT Authority, income and charges, reconciliation IDs)
 
 **Needs install + migrate** (fixtures: custom fields on Loan, Loan Application, Customer and Bank Account; print format *HP Bank PPT Authority*; report *HP Income and Charges*; five number cards on Portfolio Control; Loan Bank Reconciliation Item layout). The after-migrate step fills the reconciliation code on the company bank accounts. No patch, no accounts, no settings. `hp_settings.check_setup` must stay ok. Pinned files unchanged.

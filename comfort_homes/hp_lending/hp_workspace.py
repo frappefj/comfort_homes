@@ -14,6 +14,8 @@ WORKSPACE = "Lending"
 SHORTCUTS = (
 	{"label": "Loan Bank Reconciliation", "type": "DocType", "link_to": "Loan Bank Reconciliation", "doc_view": "List",
 		"color": "Green"},
+	# 7.1.7: corrections to a contract after it was created; the correction log for Audit
+	{"label": "Loan Corrections", "type": "DocType", "link_to": "HP Loan Correction", "doc_view": "List", "color": "Orange"},
 )
 
 
