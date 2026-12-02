@@ -64,11 +64,6 @@ def get_document_print_url(loan_application, document_template):
 	row = next((item for item in _agreement_rows(application.name) if item.document_template == document_template), None)
 	if not row:
 		frappe.throw(_("This document is not configured for the Loan Application."))
-	# 7.1.8: the contract documents follow the stage (review copy at Approved, signing copy from Contract Signing)
-	from comfort_homes.hp_lending.hp_review_copy import CONTRACT_FORMATS, _check
-	from comfort_homes.hp_lending.hp_settings import COMPANY
-	if row.print_format in CONTRACT_FORMATS and application.get("company") == COMPANY:
-		_check(application)
 	if not frappe.db.exists("Print Format", row.print_format):
 		frappe.throw(_("Print Format {0} configured for {1} was not found.").format(row.print_format, row.title))
 	return {
@@ -481,24 +476,13 @@ def make_signed_pack(loan_application):
 	return _result(application, "Signed Contract Pack - {0}.pdf".format(application.name), parts)
 
 
-def _contract_rows_allowed(application, rows):
-	"""7.1.8: leave out the contract documents this user may not print at this stage; other documents stay."""
-	from comfort_homes.hp_lending.hp_review_copy import CONTRACT_FORMATS, REVIEW, can_review, print_mode
-	from comfort_homes.hp_lending.hp_settings import COMPANY
-	if application.get("company") != COMPANY:
-		return rows
-	mode = print_mode(application.get("workflow_state"))
-	allowed = mode is not None and (mode != REVIEW or can_review(frappe.get_roles()))
-	return [row for row in rows if allowed or row.print_format not in CONTRACT_FORMATS]
-
-
 @frappe.whitelist(methods=["POST"])
 def make_document_pack(loan_application):
 	"""Join the exact configured Print Formats for this application into one PDF."""
 	application = frappe.get_doc("Loan Application", loan_application)
 	frappe.has_permission("Loan Application", "write", doc=application, throw=True)
 
-	rows = _contract_rows_allowed(application, _agreement_rows(application.name))
+	rows = _agreement_rows(application.name)
 	if not rows:
 		frappe.throw(
 			_("No printable customer documents are configured for this Loan Application."),

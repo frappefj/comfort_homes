@@ -6,38 +6,14 @@
   "rollout_rule": "Include these records in the next approved app setup/fixture batch. Create only missing names; preserve existing records and ID. Check all seeded public-form document_type values resolve before intake acceptance. This reference file is not automatically imported.",
   "doctype": "Loan Document Type",
   "naming_field": "loan_document_type",
-  "preserve_existing": [
-    "ID"
-  ],
+  "preserve_existing": ["ID"],
   "required_records": [
-    {
-      "doctype": "Loan Document Type",
-      "loan_document_type": "Identity Document"
-    },
-    {
-      "doctype": "Loan Document Type",
-      "loan_document_type": "Latest Payslip"
-    },
-    {
-      "doctype": "Loan Document Type",
-      "loan_document_type": "Bank Statement"
-    },
-    {
-      "doctype": "Loan Document Type",
-      "loan_document_type": "Proof of Address"
-    },
-    {
-      "doctype": "Loan Document Type",
-      "loan_document_type": "Supplier Quotation"
-    },
-    {
-      "doctype": "Loan Document Type",
-      "loan_document_type": "Other Supporting Document"
-    },
-    {
-      "doctype": "Loan Document Type",
-      "loan_document_type": "CIRA Report"
-    }
+    {"doctype": "Loan Document Type", "loan_document_type": "Identity Document"},
+    {"doctype": "Loan Document Type", "loan_document_type": "Latest Payslip"},
+    {"doctype": "Loan Document Type", "loan_document_type": "Bank Statement"},
+    {"doctype": "Loan Document Type", "loan_document_type": "Proof of Address"},
+    {"doctype": "Loan Document Type", "loan_document_type": "Supplier Quotation"},
+    {"doctype": "Loan Document Type", "loan_document_type": "Other Supporting Document"}
   ],
   "acceptance_checks": [
     "Every seeded document type exists with the exact name in Loan Document Type",

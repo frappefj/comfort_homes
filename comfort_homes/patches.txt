@@ -6,5 +6,3 @@
 # Patches added in this section will be executed after doctypes are migrated
 comfort_homes.patches.v7_1.retire_scripts_and_reports
 comfort_homes.patches.v7_1.retire_interim_site_changes
-comfort_homes.patches.v7_1.retire_list_sort_guard_script
-comfort_homes.patches.v7_1.readable_locations
