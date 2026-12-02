@@ -4,7 +4,8 @@ import frappe
 from frappe.utils import cint
 from comfort_homes.hp_lending import hp_settings as s
 
-DOCUMENT_TYPES = ("Identity Document", "Latest Payslip", "Bank Statement", "Proof of Address", "Supplier Quotation", "Other Supporting Document")
+DOCUMENT_TYPES = ("Identity Document", "Latest Payslip", "Bank Statement", "Proof of Address", "Supplier Quotation",
+    "Other Supporting Document", "CIRA Report")  # 7.1.8: CIRA Report (owner, 01-12-2026)
 # VAT-inclusive (12.5%) servicing fees, as disclosed in the Summary of Financial Obligations (dev22).
 FEE_RATES = {"SMS Charge": (2.50, "4011"), "Call Charge": (2.50, "4011"), "Field Visit": (25.00, "4008"),
     "Reminder Letter": (2.00, "4012"), "Demand Notice": (25.00, "4012"),
@@ -19,6 +20,19 @@ def account(number):
     if not name:
         frappe.throw("Required enabled account is missing: " + number)
     return name
+
+
+def ensure_document_types():
+    """7.1.8, after install/migrate: create the standard upload document types that are missing.
+
+    Labels only (no accounts, settings or postings), so this is safe on every migrate; existing types and any
+    the site added itself (such as "ID") are left alone."""
+    created = []
+    for name in DOCUMENT_TYPES:
+        if not frappe.db.exists("Loan Document Type", name):
+            frappe.get_doc(dict(doctype="Loan Document Type", loan_document_type=name)).insert(ignore_permissions=True)
+            created.append(name)
+    return created
 
 
 def required_documents():

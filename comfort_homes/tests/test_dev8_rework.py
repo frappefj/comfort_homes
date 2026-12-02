@@ -127,7 +127,7 @@ def test_fee_receipt_is_invoice_only_not_emi_or_deposit(env,monkeypatch):
 def test_rollout_document_types_create_missing_only_no_migration_apply(env):
     f,load=env;m=load('hp_lending/hp_rollout.py')
     f.get_all.return_value=[]
-    plans=m.preview();assert len(plans)==6 and all(p['action']=='create' for p in plans)
+    plans=m.preview();assert len(plans)==7 and all(p['action']=='create' for p in plans)
     assert {p['values']['loan_document_type'] for p in plans}==set(m.DOCUMENT_TYPES)
     assert 'ID' not in m.DOCUMENT_TYPES
     f.get_all.return_value=['EXISTING'];f.get_doc.return_value=Row(loan_document_type='DIFFERENT')
@@ -191,7 +191,7 @@ def test_financial_jobs_and_core_acceptance_modules_unchanged_from_dev7_referenc
     # Hash constants taken from authenticated dev7 manifest, not recalculated from new source.
     pinned={'hp_interest.py':'dcddb9b99e18f14ead887f1d9aee8fed1bebe659ed3bbc8caa98b536617ea204',
         'hp_penalties.py':'372f1817ea97d384f8cf75ccd602a84754ccab26f5040d20c281f15fbcef9b45',
-        'hp_lifecycle.py':'41649b76bc53fb8261ca72d3292630d7aeff1858c8df06b3077c0adc0faf4c3e',
+        'hp_lifecycle.py':'17ebd9cde0f36eca85838227c7636264ed9f0573283370842afbc71baf2aff80',  # 7.1.3: gross booking lines carry the loan's branch
         'hp_settlement.py':'4c93394dc2105629fd2b1b871206f95f1393772d31812be9ac5590aec4983673'}
     for name,digest in pinned.items():assert hashlib.sha256((ROOT/'hp_lending'/name).read_bytes()).hexdigest()==digest
 

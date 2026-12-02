@@ -20,6 +20,7 @@ HP_ACCOUNT_PATTERN = re.compile(r"\b\d{4}-\d{3,6}\b")
 CARD_ID_PATTERN = re.compile(r"\b(?:" + "|".join(CARD_PREFIXES) + r")[A-Z0-9]{4,}\b")
 # dev20: narrations typed by customers - "LTK 2026078", "ACC- LOAP 2026-00310", "ACCLOAP202600264".
 SPACED_CARD_ID_PATTERN = re.compile(r"\b(" + "|".join(CARD_PREFIXES) + r")[ \-]+(\d{6,})\b", re.IGNORECASE)
+LOOSE_HP_ACCOUNT_PATTERN = re.compile(r"(?<![\w\-])(20\d\d)(?: +|(?=0\d{4}\b))(\d{5})\b")
 LOOSE_APPLICATION_PATTERN = re.compile(r"\bACC[\s\-]*LOA[PD][\s\-]*(\d{4})[\s\-]*(\d{3,6})\b", re.IGNORECASE)
 
 
@@ -29,6 +30,8 @@ def normalise_narration(description):
 	the statement row keeps the bank's original description."""
 	text = str(description or "")
 	text = LOOSE_APPLICATION_PATTERN.sub(lambda m: f"ACC-LOAP-{m.group(1)}-{m.group(2)}", text)
+	# 7.1.5: HP account numbers typed as "2026 00322" or "202600221" (= 2026-00322 / 2026-00221).
+	text = LOOSE_HP_ACCOUNT_PATTERN.sub(lambda m: f"{m.group(1)}-{m.group(2)}", text)
 	return SPACED_CARD_ID_PATTERN.sub(lambda m: m.group(1).upper() + m.group(2), text)
 
 
@@ -43,11 +46,95 @@ def _possible_duplicate(loan, transaction_date, amount, key):
 		(loan, transaction_date, amount, key or ""),
 	)
 	return rows[0][0] if rows else ""
+
+
+def line_identity(description):
+	"""Pure: a statement narration compared without case or spacing differences (7.1.4)."""
+	return re.sub(r"\s+", " ", str(description or "")).strip().upper()
+
+
+def occurrence_index(rows, row):
+	"""Pure: 0 for the first statement line with this date, amount and narration in ``rows``, 1 for the
+	second identical line, and so on (two genuine identical payments on one day stay distinct)."""
+	ident = (str(row.get("transaction_date")), round(float(row.get("amount") or 0), 2), line_identity(row.get("description")))
+	count = 0
+	for other in rows:
+		if other is row:
+			return count
+		if (str(other.get("transaction_date")), round(float(other.get("amount") or 0), 2), line_identity(other.get("description"))) == ident:
+			count += 1
+	return count
+
+
+EXCLUDED = "Excluded"
+EXCLUDE_REASONS = (
+	"Not a customer payment",
+	"Card / merchant settlement",
+	"Transfer between own accounts",
+	"Supplier refund or rebate",
+	"Unidentified - sent to Accounts",
+	"Split by Accounts (more than one contract)",
+	"Duplicate statement line",
+	"Other",
+)
+
+
+def _excluded_column():
+	"""7.1.7: excluded lines count as dealt with; older sites have no column until migrate."""
+	has_column = getattr(frappe.db, "has_column", None)
+	return "r.exclude_reason" if has_column and has_column("Loan Bank Reconciliation Item", "exclude_reason") else "NULL AS exclude_reason"
+
+
+def already_reconciled(doc_name, bank_account, transaction_date, amount, description, occurrence=0):
+	"""7.1.4: where this statement line was already dealt with in another reconciliation, else "".
+
+	The same bank line comes back in every overlapping export with a new row key, so it is recognised by
+	bank account, date, amount and narration. A line counts as dealt with when the earlier row created a
+	loan repayment, a customer-credit entry or a fee payment, or when Accounts journalled it by hand
+	(unidentified receipts: a submitted Journal Entry on that date for that amount quoting the narration)."""
+	ident = line_identity(description)
+	if not ident or not transaction_date:
+		return ""
+	rows = frappe.db.sql(
+		"""SELECT r.parent, r.idx, r.description, r.loan_repayment, r.credit_entry, r.fee_payment, {excluded}
+		   FROM `tabLoan Bank Reconciliation Item` r JOIN `tabLoan Bank Reconciliation` p ON p.name = r.parent
+		   WHERE r.parent != %s AND p.bank_account = %s AND r.transaction_date = %s AND ABS(r.amount - %s) < 0.005
+		   ORDER BY p.creation, r.idx""".format(excluded=_excluded_column()),
+		(doc_name or "", bank_account, transaction_date, amount), as_dict=True)
+	by_parent = {}
+	for r in rows:
+		if line_identity(r.description) == ident:
+			by_parent.setdefault(r.parent, []).append(r)
+	for parent, same in by_parent.items():
+		if occurrence < len(same):
+			r = same[occurrence]
+			if r.loan_repayment:
+				return f"Already reconciled ({parent}): {r.loan_repayment}"
+			if r.credit_entry:
+				return f"Already held as credit ({parent}): {r.credit_entry}"
+			if r.fee_payment:
+				return f"Already paid fees ({parent}): {r.fee_payment}"
+			if r.get("exclude_reason"):
+				return f"Already excluded ({parent}): {r.exclude_reason}"
+	text = str(description or "").strip()
+	journals = frappe.db.sql(
+		"""SELECT name FROM `tabJournal Entry` WHERE docstatus = 1 AND posting_date = %s
+		   AND ABS(total_debit - %s) < 0.005 AND user_remark LIKE %s ORDER BY creation""",
+		(transaction_date, amount, "%" + text.replace("%", "").replace("_", "\\_") + "%"))
+	if occurrence < len(journals):
+		return f"Already journalled: {journals[occurrence][0]}"
+	return ""
+
+
 # Customer fields that each hold an exact, per-customer identifier a bank narration can carry.
-CUSTOMER_ID_FIELDS = ("custom_card_id", "custom_ch_account_reference_no", "custom_tin_number")
+CUSTOMER_ID_FIELDS = ("custom_card_id", "custom_ch_account_reference_no", "custom_tin_number",
+	"custom_hp_previous_account_number")  # 7.1.6: the number a renumbered customer used before
 ALIASES = {
 	"date": ("value date", "effective date", "transaction date", "date", "posted date"),
 	"description": ("transaction description", "description", "operation", "narration", "details"),
+	# 7.1.5: Westpac puts the type ("WIRE TRANSFER CREDIT") in Transaction Description and the customer's
+	# reference in Transaction Code Description; both are read, joined with " | ".
+	"detail": ("transaction code description", "reference details", "payment reference"),
 	"credit": ("credit amount", "amount (credit)", "amount credit", "credit (fjd)", "credit", "deposit"),
 	"amount": ("amount", "transaction amount"),
 }
@@ -78,6 +165,12 @@ def _date(value):
 		except ValueError:
 			pass
 	return None
+
+
+def statement_description(row, mapping):
+	"""The narration of one statement row: the description column, plus the detail column where the bank has one."""
+	parts = [str(row.get(mapping.get(key)) or "").strip() for key in ("description", "detail") if mapping.get(key)]
+	return " | ".join(part for part in parts if part)
 
 
 def _mapping(headers):
@@ -188,26 +281,29 @@ def _loan_matches(customer):
 	)
 
 
-def _customer_and_loan(description, card_id):
-	# Prefer an explicit application reference: it is the most reliable bank
-	# narration identifier and avoids any customer-name ambiguity.
-	application_reference = next(iter(LOAN_APPLICATION_PATTERN.findall(description or "")), "")
-	if application_reference and frappe.db.has_column("Loan", "loan_application"):
-		loans = frappe.get_all(
-			"Loan",
-			filters={"loan_application": application_reference, "status": "Disbursed"},
-			fields=["name", "applicant"],
-			limit_page_length=2,
-		)
-		if len(loans) == 1:
-			return loans[0].applicant, loans[0].name, 1
+def _customer_and_loan(description, card_id, detail=False):
+	"""(customer, loan, number of open loans) for a narration; with ``detail`` a 4th value says how it matched.
 
-	# A statement can contain a customer Card ID, the HP account number (held on
-	# converted MYOB customers in custom_ch_account_reference_no) or, as in BSP
-	# statements, the customer's TIN. All are optional site customizations.
+	7.1.5 order. Customers quote their original (UAT) application number, "ACC-LOAP-2026-00314", and devcom
+	holds that number as the HP account 2026-00314 on the customer, while devcom's own application
+	ACC-LOAP-2026-00314 belongs to a different, converted MYOB customer. So exact customer identifiers
+	(HP account, Card ID, TIN) are tried first; a devcom application reference only when none matches, and
+	a converted (MYOB) application found that way is returned as "check" so it is never posted unseen."""
+	def out(customer, loan, count, how):
+		return (customer, loan, count, how) if detail else (customer, loan, count)
+
+	# A statement can contain a customer Card ID, the HP account number (held on converted MYOB customers in
+	# custom_ch_account_reference_no, also inside a quoted application number) or, as in BSP statements, the
+	# customer's TIN. All are optional site customizations.
 	identifiers = list(dict.fromkeys([card_id] + CARD_ID_PATTERN.findall((description or "").upper())
 		+ HP_ACCOUNT_PATTERN.findall(description or "")
 		+ re.findall(r"\b\d{5,}\b", description or "")))
+	# 7.1.6: an HP account number held on an application identifies that exact contract, also for a returning
+	# customer with several loans whose customer record keeps an older number.
+	contract = _loan_by_application_number(identifiers)
+	if contract:
+		return out(contract.applicant, contract.name, 1, "identifier")
+
 	matched_customers = set()
 	for fieldname in CUSTOMER_ID_FIELDS:
 		if not frappe.db.has_column("Customer", fieldname):
@@ -224,15 +320,77 @@ def _customer_and_loan(description, card_id):
 	if len(matched_customers) == 1:
 		customer = next(iter(matched_customers))
 		loans = _loan_matches(customer)
-		return customer, loans[0].name if len(loans) == 1 else "", len(loans)
+		return out(customer, loans[0].name if len(loans) == 1 else "", len(loans), "identifier")
 	if len(matched_customers) > 1:
-		return "", "", 0
+		return out("", "", 0, "")
+
+	# A devcom application reference: certain for new contracts; a converted MYOB application is only a guess.
+	application_reference = next(iter(LOAN_APPLICATION_PATTERN.findall(description or "")), "")
+	if application_reference and frappe.db.has_column("Loan", "loan_application"):
+		loans = frappe.get_all(
+			"Loan",
+			filters={"loan_application": application_reference, "status": "Disbursed"},
+			fields=["name", "applicant"],
+			limit_page_length=2,
+		)
+		if len(loans) == 1:
+			converted = frappe.db.get_value("Loan Application", application_reference, "custom_hp_converted") \
+				if frappe.db.has_column("Loan Application", "custom_hp_converted") else 0
+			return out(loans[0].applicant, loans[0].name, 1, "check" if converted else "application")
+
+	# 7.1.6: the payer's own bank account ("DIRECT TRANSFER FROM 85687414 ...") when it belongs to one customer:
+	# the account on their application or on a verified Bank PPT Authority.
+	customer = _customer_by_payer_account(description)
+	if customer:
+		loans = _loan_matches(customer)
+		return out(customer, loans[0].name if len(loans) == 1 else "", len(loans), "payer account")
 
 	customer = _customer_name_from_description(description)
 	if not customer:
-		return "", "", 0
+		return out("", "", 0, "")
 	loans = _loan_matches(customer)
-	return customer, loans[0].name if len(loans) == 1 else "", len(loans)
+	return out(customer, loans[0].name if len(loans) == 1 else "", len(loans), "name")
+
+
+PAYER_ACCOUNT_PATTERN = re.compile(r"\bFROM\s+(\d{6,14})\b", re.IGNORECASE)
+HP_NUMBER_FIELD = "custom_flexi_hp_account_number"
+
+
+def _loan_by_application_number(identifiers):
+	numbers = [i for i in identifiers if i and (HP_ACCOUNT_PATTERN.fullmatch(i) or re.fullmatch(r"[A-Z]{2,3}20\d{5,6}", i))]
+	if not numbers or not frappe.db.has_column("Loan Application", HP_NUMBER_FIELD):
+		return None
+	applications = {a.name for a in frappe.get_all("Loan Application", filters={HP_NUMBER_FIELD: ["in", numbers]},
+		fields=["name"], limit_page_length=3)}
+	if not applications and frappe.db.has_column("Loan Application", "custom_hp_previous_account_number"):
+		applications = {a.name for a in frappe.get_all("Loan Application",
+			filters={"custom_hp_previous_account_number": ["in", numbers]}, fields=["name"], limit_page_length=3)}
+	if len(applications) != 1:
+		return None
+	loans = frappe.get_all("Loan", filters={"loan_application": next(iter(applications)), "status": "Disbursed"},
+		fields=["name", "applicant"], limit_page_length=2)
+	return loans[0] if len(loans) == 1 else None
+
+
+def payer_accounts(description):
+	"""Pure: bank account numbers a narration says the money came from."""
+	return list(dict.fromkeys(PAYER_ACCOUNT_PATTERN.findall(description or "")))
+
+
+def _customer_by_payer_account(description):
+	found = set()
+	for account in payer_accounts(description):
+		if frappe.db.has_column("Customer", "custom_hp_payer_accounts"):
+			for row in frappe.get_all("Customer", filters={"custom_hp_payer_accounts": ["like", f"%{account}%"]},
+					fields=["name", "custom_hp_payer_accounts"], limit_page_length=3):
+				if account in re.split(r"[\s,;]+", row.custom_hp_payer_accounts or ""):
+					found.add(row.name)
+		if frappe.db.has_column("Loan Application", "custom_bank_account_number"):
+			for row in frappe.get_all("Loan Application", filters={"custom_bank_account_number": account, "docstatus": 1},
+					fields=["applicant"], limit_page_length=3):
+				if row.applicant:
+					found.add(row.applicant)
+	return next(iter(found)) if len(found) == 1 else ""
 
 
 @frappe.whitelist()
@@ -241,6 +399,13 @@ def analyse_statement(name):
 	doc.check_permission("read")
 	content, filename = _file(doc)
 	tables = _tables(content, filename)
+	from comfort_homes.hp_lending import hp_mpaisa
+
+	if hp_mpaisa.is_statement(tables):
+		# 7.1.3: the M-PAiSA export has fixed columns; the import reads them itself.
+		return {"file_name": filename, "format": "M-PAiSA", "columns": tables[0]["headers"],
+			"mapping": {"date": "Logtime", "description": "BusinessReferenceNo", "credit": "", "amount": "Amount"},
+			"sheets": [table["sheet"] for table in tables]}
 	return {"file_name": filename, "columns": tables[0]["headers"], "mapping": tables[0]["mapping"], "sheets": [table["sheet"] for table in tables]}
 
 
@@ -390,7 +555,12 @@ def create_deposit_payment_entry(loan_application):
 		return {"name": existing, "existing": True}
 
 	company = application.company or hp.COMPANY
-	bank = frappe.db.get_value("Company", company, "default_bank_account")
+	# 7.1.3: a deposit is taken in store, so it defaults to that store's cash account and branch; staff can
+	# change the receiving account before submitting (a transfer into the bank, say).
+	from comfort_homes.hp_lending.hp_collections import store_cash_account
+
+	branch = application.get("custom_branchlocation")
+	bank = store_cash_account(branch) or frappe.db.get_value("Company", company, "default_bank_account")
 	if not bank:
 		frappe.throw("Configure the Company default bank before recording a deposit")
 	entry = frappe.get_doc({
@@ -407,10 +577,75 @@ def create_deposit_payment_entry(loan_application):
 		"reference_no": application.name,
 		"reference_date": today(),
 		"remarks": _("Hire purchase deposit for {0}").format(application.name),
+		"cost_center": branch or None,
 	})
 	entry.insert()
 	application.db_set("custom_hp_deposit_payment_entry", entry.name, update_modified=False)
 	return {"name": entry.name, "existing": False}
+
+
+CHECK_CUSTOMER = "Check customer (application number)"
+
+
+def reconciliation_status(doc):
+	"""7.1.7: Reconciled once every line is posted, excluded, from before cut-over or dealt with elsewhere."""
+	posted = sum(bool(r.loan_repayment or r.get("credit_entry") or r.get("fee_payment")) for r in doc.transactions)
+	open_rows = [r for r in doc.transactions if r.status not in ("Before cut-over (MYOB)", EXCLUDED)
+		and not str(r.status or "").startswith("Already ")]
+	settled = sum(bool(r.loan_repayment or r.get("credit_entry") or r.get("fee_payment")) for r in open_rows)
+	if not doc.transactions:
+		return posted, doc.status
+	return posted, ("Reconciled" if settled == len(open_rows) else "Partially Reconciled" if posted else doc.status)
+
+
+def exclude_rows(doc, row_names, reason, note=None):
+	"""7.1.7: set aside statement lines that are not customer payments, with a reason. Never posts anything."""
+	if reason not in EXCLUDE_REASONS:
+		frappe.throw(_("Choose a reason for excluding the lines."))
+	if reason == "Other" and not (note or "").strip():
+		frappe.throw(_("Add a note explaining why the lines are excluded."))
+	wanted, done, refused = set(row_names or []), 0, []
+	if not wanted:
+		frappe.throw(_("Tick the lines to exclude first."))
+	for row in doc.transactions:
+		if row.name not in wanted:
+			continue
+		if row.loan_repayment or row.get("credit_entry") or row.get("fee_payment"):
+			refused.append(f"row {row.idx} is already posted")
+			continue
+		row.update({"exclude_reason": reason, "exclude_note": (note or "").strip(), "selected": 0, "status": EXCLUDED,
+			"allocation": f"Excluded by {frappe.session.user} on {frappe.utils.today()}: {reason}" + (f" - {note.strip()}" if (note or "").strip() else "")})
+		done += 1
+	posted, status = reconciliation_status(doc)
+	doc.update({"created_repayments": posted, "status": status})
+	doc.save()
+	return {"excluded": done, "refused": refused, "status": doc.status}
+
+
+def include_rows(doc, row_names):
+	"""7.1.7: undo an exclusion; the line goes back to review."""
+	wanted, done = set(row_names or []), 0
+	for row in doc.transactions:
+		if row.name in wanted and (row.get("exclude_reason") or row.status == EXCLUDED):
+			row.update({"exclude_reason": None, "exclude_note": None, "allocation": None,
+				"status": "Ready" if row.loan and row.customer else "Unmatched"})
+			done += 1
+	posted, status = reconciliation_status(doc)
+	doc.update({"created_repayments": posted, "status": status})
+	doc.save()
+	return {"included": done, "status": doc.status}
+PRE_CUTOVER_ROLES = ("Finance Manager", "System Manager")
+
+
+def include_pre_cutover(doc):
+	"""7.1.5: the reconciliation takes receipts dated before cut-over that MYOB never recorded."""
+	return bool(doc.get("include_pre_cutover"))
+
+
+def _require_pre_cutover_role(doc):
+	if include_pre_cutover(doc) and not set(PRE_CUTOVER_ROLES) & set(frappe.get_roles()):
+		frappe.throw(_("Only a Finance Manager can import or post receipts dated before cut-over."),
+			title=_("Receipts before cut-over"))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -419,10 +654,16 @@ def loan_reconciliation(name, action, mapping=None, row_names=None):
 	doc.check_permission("write")
 	if doc.docstatus:
 		frappe.throw(_("Only a draft reconciliation can be changed."))
+	_require_pre_cutover_role(doc)
 	if action == "import_statement":
 		return import_statement(doc, frappe.parse_json(mapping) if mapping else None)
 	if action == "create_repayments":
 		return create_repayments(doc, frappe.parse_json(row_names) if row_names else None)
+	if action == "exclude_rows":  # 7.1.7
+		values = frappe.parse_json(mapping) if mapping else {}
+		return exclude_rows(doc, frappe.parse_json(row_names) if row_names else [], values.get("reason"), values.get("note"))
+	if action == "include_rows":  # 7.1.7
+		return include_rows(doc, frappe.parse_json(row_names) if row_names else [])
 	frappe.throw(_("A valid reconciliation action is required."))
 
 
@@ -432,29 +673,53 @@ def import_statement(doc, mapping):
 		frappe.throw(_("Create a new reconciliation for another import after repayments have been created."))
 	content, filename = _file(doc)
 	tables = _tables(content, filename)
-	mapping = mapping or tables[0]["mapping"]
+	statement_hash = hashlib.sha256(content.encode() if isinstance(content, str) else content).hexdigest()
+	from comfort_homes.hp_lending import hp_mpaisa
+	from comfort_homes.hp_lending.hp_collections import cutover_date
+
+	if hp_mpaisa.is_statement(tables):
+		return hp_mpaisa.import_rows(doc, tables, statement_hash)
+	cutover = cutover_date()
+	mapping = dict(mapping or tables[0]["mapping"])
+	mapping.setdefault("detail", tables[0]["mapping"].get("detail", ""))  # 7.1.5: the screen does not ask for it
 	if not mapping.get("date") or not mapping.get("description") or not (mapping.get("credit") or mapping.get("amount")):
 		frappe.throw(_("Choose transaction date, description, and credit or amount columns."))
 	doc.transactions = []
 	imported = ready = review = 0
-	statement_hash = hashlib.sha256(content.encode() if isinstance(content, str) else content).hexdigest()
+	seen = {}  # 7.1.4: identical lines in this file, for already_reconciled
 	for table in tables:
 		for row_index, values in enumerate(table["rows"]):
 			row = {header: values[index] if index < len(values) else "" for index, header in enumerate(table["headers"])}
 			transaction_date = _date(row.get(mapping["date"]))
-			description = str(row.get(mapping["description"]) or "").strip()
+			description = statement_description(row, mapping)
 			amount = _amount(row.get(mapping.get("credit"))) if mapping.get("credit") else _amount(row.get(mapping.get("amount")))
 			if not transaction_date or not description or amount <= 0:
 				continue
+			if transaction_date < cutover and not include_pre_cutover(doc):
+				# 7.1.3: money received before cut-over is in the MYOB balances already.
+				doc.append("transactions", {"statement_transaction_key": _statement_key(doc.bank_account, statement_hash, table["sheet"], row_index),
+					"transaction_date": transaction_date, "description": description, "amount": amount, "selected": 0,
+					"status": "Before cut-over (MYOB)"})
+				imported += 1
+				review += 1
+				continue
 			matching_text = normalise_narration(description)
 			card_id = extract_card_id(matching_text)
-			customer, loan, count = _customer_and_loan(matching_text, card_id)
+			customer, loan, count, how = _customer_and_loan(matching_text, card_id, detail=True)
 			status = "Ready" if loan else "Choose Loan" if customer and count > 1 else "No Disbursed Loan" if customer else "Unmatched"
+			if loan and how == "check":
+				status = CHECK_CUSTOMER  # 7.1.5: matched only by a converted application number
 			key = _statement_key(doc.bank_account, statement_hash, table["sheet"], row_index)
-			duplicate = _possible_duplicate(loan, transaction_date, amount, key) if loan else ""
-			if duplicate:
+			ident = (str(transaction_date), round(amount, 2), line_identity(description))
+			occurrence = seen.get(ident, 0)
+			seen[ident] = occurrence + 1
+			done = already_reconciled(doc.name, doc.bank_account, transaction_date, amount, description, occurrence)
+			duplicate = "" if done else (_possible_duplicate(loan, transaction_date, amount, key) if loan else "")
+			if done:
+				status = done
+			elif duplicate:
 				status = f"Possible Duplicate of {duplicate}"
-			selected = int(bool(loan) and not duplicate)
+			selected = int(bool(loan) and not duplicate and not done and status != CHECK_CUSTOMER)
 			ready += selected; review += int(not selected)
 			doc.append("transactions", {"statement_transaction_key": key, "transaction_date": transaction_date, "description": description, "amount": amount, "customer_card_id": card_id, "customer": customer, "suggested_loan": loan, "loan": loan, "selected": selected, "status": status})
 			imported += 1
@@ -489,6 +754,9 @@ def create_repayments(doc, row_names=None):
 	doc.reload()
 	frappe.db.sql("SELECT name FROM `tabBank Account` WHERE name = %s FOR UPDATE", (doc.bank_account,))
 	account = _payment_account(doc.bank_account, doc.company or DEFAULT_COMPANY)
+	from comfort_homes.hp_lending import hp_collections, hp_mpaisa
+
+	cutover = hp_collections.cutover_date()
 	created = skipped = 0
 	errors = []
 	explicit_rows = set(row_names or [])
@@ -497,10 +765,22 @@ def create_repayments(doc, row_names=None):
 		# for every automatically-ready row.
 		if row.loan_repayment or row.get("credit_entry") or row.get("fee_payment") or (explicit_rows and row.name not in explicit_rows) or (not explicit_rows and not row.selected):
 			continue
+		if row.get("exclude_reason") or row.status == EXCLUDED:  # 7.1.7: set aside, never posted
+			row.selected = 0
+			skipped += 1
+			continue
+		pre_cutover = bool(row.transaction_date and getdate(row.transaction_date) < cutover)
+		if pre_cutover and not include_pre_cutover(doc):
+			row.update({"selected": 0, "status": "Before cut-over (MYOB)"})
+			skipped += 1
+			continue
 		loan = row.loan or row.suggested_loan
 		if not loan:
 			row.status = "Choose Loan"; skipped += 1
 			continue
+		if not row.customer:
+			# 7.1.7: a loan chosen directly brings its customer
+			row.customer = frappe.db.get_value("Loan", loan, "applicant")
 		if not row.customer:
 			row.update({"loan": None, "selected": 0, "status": "Unmatched"})
 			skipped += 1
@@ -509,6 +789,13 @@ def create_repayments(doc, row_names=None):
 		loan_doc.check_permission("read")
 		if loan_doc.applicant != row.customer or loan_doc.company != (doc.company or DEFAULT_COMPANY):
 			row.update({"loan": None, "selected": 0, "status": "Choose Loan"})
+			skipped += 1
+			continue
+		# 7.1.4: never post a statement line another reconciliation already dealt with, even if re-ticked.
+		done = already_reconciled(doc.name, doc.bank_account, row.transaction_date, row.amount, row.description,
+			occurrence_index(doc.transactions, row))
+		if done:
+			row.update({"selected": 0, "status": done})
 			skipped += 1
 			continue
 		# A staff member can manually select a loan for a matched customer. That
@@ -532,18 +819,34 @@ def create_repayments(doc, row_names=None):
 			# dev26: due instalments first, then open servicing-fee invoices, then customer credit; a payoff is held
 			# as credit for the Finance Manager to confirm the settlement.
 			from comfort_homes.hp_lending.hp_credit import allocate_receipt
-			posted = allocate_receipt(loan, row.customer, row.amount, row.transaction_date, account, key, doc.bank_account,
+			# 7.1.5: a receipt from before cut-over that MYOB never recorded is value-dated on the cut-over date
+			# (the MYOB balances and the opening entries are dated the day before); its own date stays on the row.
+			value_date = cutover if pre_cutover else row.transaction_date
+			posted = allocate_receipt(loan, row.customer, row.amount, value_date, account, key, doc.bank_account,
 				cost_center=_cost_center_for_loan(loan))
+			allocation = posted["allocation"] + (f"; received {getdate(row.transaction_date)}, value-dated at cut-over" if pre_cutover else "")
 			row.update({"loan": loan, "loan_repayment": posted["loan_repayment"], "fee_payment": posted["fee_payment"],
-				"credit_entry": posted["credit_entry"], "allocation": posted["allocation"], "status": posted["status"]})
+				"credit_entry": posted["credit_entry"], "allocation": allocation, "status": posted["status"]})
+			hp_mpaisa.remember_mobile(row.customer, row.description)
 			created += 1
 		except Exception as error:
 			frappe.db.rollback(save_point="hp_bank_row")
 			row.status = "Error"; errors.append(f"{row.customer_card_id or row.name}: {str(error)[:120]}")
 	posted = sum(bool(row.loan_repayment or row.get("credit_entry") or row.get("fee_payment")) for row in doc.transactions)
-	doc.update({"created_repayments": posted, "status": "Reconciled" if posted and posted == len(doc.transactions) else "Partially Reconciled"})
+	open_rows = [row for row in doc.transactions if row.status not in ("Before cut-over (MYOB)", EXCLUDED)
+		and not str(row.status or "").startswith("Already ")]
+	doc.update({"created_repayments": posted, "status": "Reconciled" if posted and posted == len(open_rows) else "Partially Reconciled"})
 	doc.save()
-	return {"created": created, "skipped": skipped, "errors": errors[:10]}
+	result = {"created": created, "skipped": skipped, "errors": errors[:10]}
+	if account == hp_collections.wallet_account():
+		# 7.1.3: M-PAiSA settlements (and their fees) clear the wallet into 1008.
+		frappe.db.savepoint("hp_mpaisa_settlements")
+		try:
+			result.update(hp_mpaisa.post_settlements(doc))
+		except Exception as error:
+			frappe.db.rollback(save_point="hp_mpaisa_settlements")
+			result["errors"].append("M-PAiSA settlements not posted: " + str(error)[:160])
+	return result
 
 
 def _statement_key(bank_account, content_hash, sheet, row_index):

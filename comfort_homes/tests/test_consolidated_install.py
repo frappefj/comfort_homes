@@ -123,10 +123,25 @@ def test_setup_wrapper_orders_profile_before_public_form_and_never_applies_busin
     monkeypatch.setitem(sys.modules,'comfort_homes.co_applicant',SimpleNamespace(
         ensure_loan_application_fields=lambda:order.append('fields'),
         configure_co_applicant_profile=lambda:order.append('profile')))
+    # 7.1.4: the Lending workspace shortcut is (re-)added after the profile, before forms and print formats
+    monkeypatch.setitem(sys.modules,'comfort_homes.hp_lending.hp_workspace',SimpleNamespace(
+        ensure_lending_shortcuts=lambda:order.append('shortcuts')))
+    # 7.1.6: reconciliation codes on the bank accounts, after the shortcut
+    monkeypatch.setitem(sys.modules,'comfort_homes.hp_lending.hp_reconciliation_setup',SimpleNamespace(
+        ensure_bank_codes=lambda:order.append('bank_codes')))
+    # 7.1.8: role permissions and module profiles from the snapshot, after the bank codes
+    monkeypatch.setitem(sys.modules,'comfort_homes.hp_lending.hp_site_permissions',SimpleNamespace(
+        ensure=lambda:order.append('site_permissions')))
+    # 7.1.8: standard document types (CIRA Report), created only if missing
+    monkeypatch.setitem(sys.modules,'comfort_homes.hp_lending.hp_rollout',SimpleNamespace(
+        ensure_document_types=lambda:order.append('document_types')))
+    # 7.1.8: Fiji places for the address dropdowns, created only if missing
+    monkeypatch.setitem(sys.modules,'comfort_homes.hp_lending.hp_locations',SimpleNamespace(
+        ensure_locations=lambda:order.append('locations')))
     context=functions('webform_setup.py',['setup_after_sync'],{'setup_web_form_and_print_formats':lambda:order.append('form_print')})
     context['setup_after_sync']()
     context['setup_after_sync']()
-    assert order==['fields','profile','form_print']*2
+    assert order==['fields','profile','shortcuts','bank_codes','site_permissions','document_types','locations','form_print']*2
     source=ast.get_source_segment((ROOT/'webform_setup.py').read_text(),next(n for n in ast.parse((ROOT/'webform_setup.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='setup_after_sync'))
     assert 'setup_masters' not in source and 'hp_permissions' not in source
 
@@ -188,7 +203,7 @@ def test_standard_report_and_all_print_document_assets_are_present():
     path=ROOT/'comfort_homes/report/portfolio_control'
     assert all((path/f'portfolio_control.{ext}').is_file() for ext in ['py','js','json'])
     formats={r['name'] for _,r in records() if r['doctype']=='Print Format'}
-    assert len(formats)==9  # dev27: HP Statement of Account
+    assert len(formats)==10  # dev27: HP Statement of Account; 7.1.6: HP Bank PPT Authority
     for _,row in records():
         if row['doctype']=='Loan Document Template' and row.get('print_format'):
             assert row['print_format'] in formats

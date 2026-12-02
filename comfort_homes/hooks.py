@@ -10,11 +10,14 @@ app_license = "mit"
 # Do not also load that calculation bridge as a Web Form/website asset: multiple
 # copies register competing Currency input listeners and can corrupt a value
 # while a customer is typing it.
-app_include_js = ["/assets/comfort_homes/js/hp_origination_math.js"]
+app_include_js = ["/assets/comfort_homes/js/hp_origination_math.js", "/assets/comfort_homes/js/hp_list_sort_guard.js"]  # 7.1.8 sort guard
 web_include_js = ["/assets/comfort_homes/js/hp_origination_math.js", "/assets/comfort_homes/js/loan_application_branch_filter.js"]
 
 doctype_js = {
-	"Loan": ["public/js/loan_temporary_repayment_tenure.js", "public/js/hp_service_fees.js", "public/js/hp_loan_settlement.js"],
+	"Loan": ["public/js/loan_temporary_repayment_tenure.js", "public/js/hp_service_fees.js", "public/js/hp_loan_settlement.js",
+		"public/js/hp_ppt.js"],
+	"Loan Repayment": "public/js/loan_repayment_store.js",
+	"HP Loan Correction": "public/js/hp_loan_correction.js",  # 7.1.7
     "Sales Invoice": "public/js/hp_service_fees.js",
 	"Co-Applicant": ["public/js/co_applicant_profile.js", "public/js/document_evidence.js", "public/js/hp_document_status.js", "public/js/co_applicant_back_link.js"],
 	"Loan Application": [
@@ -27,6 +30,7 @@ doctype_js = {
         "public/js/hp_document_status.js",
         "public/js/loan_application_co_applicants_panel.js",
         "public/js/hp_application_controls.js",
+		"public/js/hp_review_copy.js",  # 7.1.8
 	]
 }
 extend_doctype_class = {
@@ -79,6 +83,7 @@ fixtures = [
 			"Application Print WIP",
 			"CIRA Authority Form",
 			"HP Statement of Account",
+			"HP Bank PPT Authority",
 		]]],
 	},
 	{
@@ -86,7 +91,7 @@ fixtures = [
 		# Flexi extends Lending's standard DocTypes through Custom Field records.
 		# Keeping the complete set here makes a fresh installation reproduce the
 		# same Loan Application layout and database columns as the working site.
-		"filters": [["dt", "in", ["Company", "Loan Application", "Loan", "Loan Product", "Journal Entry", "Loan Disbursement", "Sales Invoice", "Purchase Order", "Purchase Invoice", "Customer", "Contact", "Loan Document Template", "Co-Applicant", "Loan Customer Agreement"]]],
+		"filters": [["dt", "in", ["Company", "Loan Application", "Loan", "Loan Product", "Journal Entry", "Loan Disbursement", "Sales Invoice", "Purchase Order", "Purchase Invoice", "Customer", "Contact", "Loan Document Template", "Co-Applicant", "Loan Customer Agreement", "Loan Repayment", "Bank Account"]]],
 	},
 	{
 		"dt": "Property Setter",
@@ -111,6 +116,9 @@ fixtures = [
 			"Loan Application-section_break_4-label",
 			"Loan Application-repayment_info-label",
 			"Loan Application-main-field_order",
+			# 7.1.8: the dropdowns (Province / City / Suburb) are the only address fields staff fill in
+			"Loan Application-city-hidden",
+			"Loan Application-state-hidden",
 		]]],
 	},
 	{
@@ -180,10 +188,14 @@ doc_events = {
 		],
 		# dev14 MYOB conversion: opening position of an imported, converted HP loan.
 		"on_submit": "comfort_homes.hp_lending.hp_conversion.on_loan_submit",
+		"before_update_after_submit": "comfort_homes.hp_lending.hp_ppt.on_loan_update",  # 7.1.6: Bank PPT Authority
 	},
 	"Loan Repayment": {
 		"before_validate": "comfort_homes.flexi_events.default_repayment_mode",  # 7.1: was a Server Script
-		"validate": "comfort_homes.hp_lending.hp_conversion.guard_repayment_account",
+		"validate": [
+			"comfort_homes.hp_lending.hp_collections.counter_receipt_account",  # 7.1.3: in-store receipt -> store till
+			"comfort_homes.hp_lending.hp_conversion.guard_repayment_account",
+		],
 	},
 	"Loan Disbursement": {
 		"validate": "comfort_homes.hp_lending.hp_lifecycle.enforce_clearing_account",
@@ -205,7 +217,7 @@ doc_events = {
 		"before_validate": "comfort_homes.loan_mapping.apply_purchase_invoice_loan_application",
 	},
 	"Loan Application": {
-		"before_update_after_submit": "comfort_homes.hp_lending.hp_workflow.validate_progress",
+		"before_update_after_submit": ["comfort_homes.hp_lending.hp_workflow.validate_progress", "comfort_homes.hp_lending.hp_account_number.validate"],
 		"before_save": ["comfort_homes.loan_application_workflow.calculate_financials", "comfort_homes.document_controls.validate_application", "comfort_homes.hp_lending.hp_workflow.validate_progress", "comfort_homes.hp_lending.hp_approval.bind_approval"],
 		"before_submit": ["comfort_homes.loan_application_workflow.calculate_financials", "comfort_homes.document_controls.validate_application", "comfort_homes.hp_lending.hp_workflow.validate_progress", "comfort_homes.hp_lending.hp_approval.bind_approval"],
 		"before_insert": "comfort_homes.loan_application_workflow.validate_public_application_not_existing_customer",
@@ -218,16 +230,29 @@ doc_events = {
             "comfort_homes.hp_lending.hp_intake.validate_locations",
 			"comfort_homes.hp_lending.hp_lifecycle.validate_deposit_payment",
 			"comfort_homes.hp_lending.hp_workflow.require_deposit_before_contract",
+			"comfort_homes.hp_lending.hp_branch_number.assign_on_contract_signing",  # 7.1.6: branch HP number
 			# 7.1: former Server Scripts, last as before (Frappe ran server scripts after app hooks)
 			"comfort_homes.flexi_events.create_customer",
 			"comfort_homes.flexi_events.prepare_loan_amount",
 		],
 		# 7.1: former Server Scripts "Before Save" (= validate) and "After Save" (= on_update)
-		"validate": ["comfort_homes.flexi_events.default_customer_agreements", "comfort_homes.flexi_events.status_display"],
+		"validate": ["comfort_homes.flexi_events.default_customer_agreements", "comfort_homes.flexi_events.status_display",
+			"comfort_homes.hp_lending.hp_account_number.validate"],  # 7.1.4: HP account number guard
 		"on_update": "comfort_homes.flexi_events.link_documents",
+		# 7.1.8: contract documents by stage (review copy at Approved, signing copy from Contract Signing)
+		"before_print": "comfort_homes.hp_lending.hp_review_copy.before_print",
 	},
 	"ToDo": {
 		"on_update": "comfort_homes.flexi_events.sync_prepared_by",  # 7.1: was a Server Script
+	},
+	# 7.1.7: guided loan correction and the correction log
+	"HP Loan Correction": {
+		"before_insert": "comfort_homes.hp_lending.hp_correction.before_insert",
+		"validate": "comfort_homes.hp_lending.hp_correction.validate",
+	},
+	# 7.1.6: readable reconciliation IDs, BREC-BSP-2026-0001
+	"Loan Bank Reconciliation": {
+		"autoname": "comfort_homes.hp_lending.hp_reconciliation_setup.autoname",
 	},
 	"Co-Applicant": {
 		"before_validate": "comfort_homes.origination.apply_profile",
