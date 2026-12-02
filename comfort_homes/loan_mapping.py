@@ -157,6 +157,23 @@ def enforce_repayment_method(doc, method=None):
 		doc.repayment_method = REPAYMENT_METHOD
 
 
+def sync_repayment_frequency(doc, method=None):
+	"""7.1.9: Lending's "Repayment Frequency" on the application follows "Customer Repayment Preference".
+
+	The preference is what sets the instalments, the schedule and the Loan (apply_loan_application_values).
+	Staff changed the Lending field instead (ACC-LOAP-2026-00965: set to Weekly, approved as Fortnightly), so
+	the field is now hidden on the form and kept in step here. "Bi-monthly" has no Lending equivalent and leaves
+	the field as it is. Converted MYOB records and submitted applications are left as they are."""
+	from comfort_homes.hp_lending.hp_settings import COMPANY
+	if doc.docstatus != 0 or doc.get("custom_hp_converted"):
+		return
+	if doc.get("company") and doc.company != COMPANY:
+		return
+	frequency = FREQUENCY_MAP.get(doc.get("custom_flexi_payment_period"))
+	if frequency and doc.get("repayment_frequency") != frequency:
+		doc.repayment_frequency = frequency
+
+
 def apply_loan_application_values(doc, method=None):
 	"""Set Loan terms when a Loan is first created from a Loan Application."""
 	if not doc.is_new() or not doc.loan_application:

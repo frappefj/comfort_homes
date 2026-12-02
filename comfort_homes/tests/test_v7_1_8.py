@@ -63,10 +63,13 @@ def test_owner_decisions_are_in_the_snapshot():
 	perm = {(r[0], r[1], r[2]): dict(zip(f, r)) for r in s["permissions"]}
 	officer = perm[("Loan Application", "Loan Officer", 0)]
 	assert officer["cancel"] == 0 and officer["amend"] == 0
-	for role in ("Loan Officer", "Loan Processor"):
-		row = perm[("Contact", role, 0)]
-		assert row["read"] == 1 and row["select"] == 1
-		assert not any(row[k] for k in ("write", "create", "delete", "submit", "cancel", "amend", "export", "share"))
+	row = perm[("Contact", "Loan Officer", 0)]
+	assert row["read"] == 1 and row["select"] == 1
+	assert not any(row[k] for k in ("write", "create", "delete", "submit", "cancel", "amend", "export", "share"))
+	# 7.1.9 snapshot (02-12-2026): Loan Processor's Contact access as set on devcom that day
+	row = perm[("Contact", "Loan Processor", 0)]
+	assert row["read"] == 1 and row["select"] == 1 and row["write"] == 1 and row["create"] == 1
+	assert not any(row[k] for k in ("delete", "submit", "cancel", "amend"))
 	assert "Buying" not in s["module_profiles"]["Accounts Officer"]
 	assert "Buying" not in s["module_profiles"]["Disbursement Officer"]
 

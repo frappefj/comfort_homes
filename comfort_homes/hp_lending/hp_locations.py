@@ -8,10 +8,12 @@ Before 7.1.8 the Province, City and Suburb records existed only on devcom, were 
 * ``setup_data/fiji_locations.json`` holds the places for Viti Levu and Vanua Levu (owner scope,
   01-12-2026): the places staff set up on devcom, OpenStreetMap and GeoNames, each under its nearest town.
   Every town has "Other (not listed)": choose it and type the place in Address Line 2.
-* ``ensure_locations`` (every install and migrate) adds the places that are missing. It never deletes or
-  renames anything, so places a site adds itself stay.
+* ``ensure_locations`` (every install and migrate) adds the places that are missing. Places a site adds itself
+  stay.
 * The one-time devcom tidy-up (patch ``readable_locations``) renames existing records to readable names and
   applies the ``legacy`` changes in the data file. A record is removed only when nothing links to it.
+  7.1.9: ``ensure_locations`` runs the same tidy-up itself while code-named records remain, because a fresh
+  install marks the patch as done without running it.
 """
 
 import json
@@ -159,18 +161,51 @@ def rename_all():
 	return report
 
 
+def has_code_names():
+	"""True while any Province, City or Suburb still has a pre-7.1.8 code name (e.g. "a86c1k8rhg")."""
+	city_names = dict(frappe.get_all("City", fields=["name", "city_name"], as_list=True))
+	for doctype in ORDER:
+		fields = {"Province": ["name", "province"], "City": ["name", "city_name"],
+			"Suburb": ["name", "suburb_name", "city"]}[doctype]
+		for row in frappe.get_all(doctype, fields=fields, limit_page_length=0):
+			new = readable(doctype, row, city_names)
+			if new and new != row.name:
+				return True
+	return False
+
+
+def tidy_and_rename(data=None):
+	"""The one-time tidy-up and renaming (patch readable_locations). Safe to repeat: it only acts on records that
+	still carry legacy names or legacy entries."""
+	set_autoname()
+	report = tidy_legacy(data or load()) + rename_all()
+	for dt in ORDER:
+		frappe.clear_cache(doctype=dt)
+	return report
+
+
 def ensure_locations(data=None):
-	"""After install/migrate: add the provinces, towns and places that are missing. Never deletes or renames."""
+	"""After install/migrate: add the provinces, towns and places that are missing. Never deletes places a site
+	added itself.
+
+	7.1.9: a fresh install marks the app's patches as done without running them, so on a site restored from
+	devcom before 7.1.8 (code-named records) the renaming in patch readable_locations never happened and the
+	install stopped at "Could not find Province: Tailevu Province". The tidy-up and renaming now run here when
+	code names remain, and new records link to the actual record names, never to an assumed readable name."""
 	if not all(frappe.db.exists("DocType", dt) for dt in ORDER):
 		return {}
 	data = data or load()
 	set_autoname()
+	if has_code_names():
+		for line in tidy_and_rename(data):
+			print("comfort_homes locations:", line)
 	# Recognise records by their readable value as well as by name, so a site whose records still carry
 	# old code names is never given a second "Ba Province" or "Martintar, Nadi".
-	city_names = dict(frappe.get_all("City", fields=["name", "city_name"], as_list=True))
+	city_rows = frappe.get_all("City", fields=["name", "city_name"], as_list=True)
+	city_names = dict(city_rows)
+	province_rows = frappe.get_all("Province", fields=["name", "province"], as_list=True)
 	existing = {
-		"Province": {r.name for r in frappe.get_all("Province", fields=["name"], limit_page_length=0)}
-			| set(frappe.get_all("Province", pluck="province", limit_page_length=0)),
+		"Province": {name for name, _value in province_rows} | {value for _name, value in province_rows},
 		"City": set(city_names) | set(city_names.values()),
 		"Suburb": {readable("Suburb", r, city_names) for r in frappe.get_all("Suburb",
 			fields=["name", "suburb_name", "city"], limit_page_length=0)},
@@ -179,13 +214,21 @@ def ensure_locations(data=None):
 	for p in provinces:
 		frappe.get_doc({"doctype": "Province", "province": p["province"], "division": p.get("division"),
 			"country": COUNTRY, "is_active": 1}).insert(ignore_permissions=True, set_name=p["province"])
+	# Link by the actual record name: a readable value maps to itself once renamed, or to the code name if a
+	# rename was skipped ("kept ...: already exists").
+	province_of = {value: name for name, value in province_rows if value}
+	province_of.update({p["province"]: p["province"] for p in provinces})
 	for p in data["provinces"]:
-		if not frappe.db.get_value("Province", p["province"], "division"):
-			frappe.db.set_value("Province", p["province"], "division", p.get("division"), update_modified=False)
+		name = province_of.get(p["province"])
+		if name and not frappe.db.get_value("Province", name, "division"):
+			frappe.db.set_value("Province", name, "division", p.get("division"), update_modified=False)
+	city_of = {value: name for name, value in city_rows if value}
 	for t in towns:
-		frappe.get_doc({"doctype": "City", "city_name": t["city_name"], "province": t["province"],
+		frappe.get_doc({"doctype": "City", "city_name": t["city_name"], "province": province_of.get(t["province"], t["province"]),
 			"country": COUNTRY}).insert(ignore_permissions=True, set_name=t["city_name"])
+		city_of[t["city_name"]] = t["city_name"]
 	for s, t, province in suburbs:
-		frappe.get_doc({"doctype": "Suburb", "suburb_name": s, "city": t, "province": province,
+		frappe.get_doc({"doctype": "Suburb", "suburb_name": s, "city": city_of.get(t, t),
+			"province": province_of.get(province, province),
 			"country": COUNTRY}).insert(ignore_permissions=True, set_name=suburb_name(s, t))
 	return {"provinces": len(provinces), "towns": len(towns), "suburbs": len(suburbs)}

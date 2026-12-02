@@ -216,7 +216,9 @@ class TestOriginationPreservation(unittest.TestCase):
         doc.custom_first_name = 'Preserved'
         self.adapter.apply_application(doc)
         assert doc.custom_first_name == 'Preserved'
-        assert doc.applicant_name == 'Preserved X Borrower'
+        # 7.1.9: typed names are never mixed with the customer's; the name boxes fill only when all are blank
+        assert doc.applicant_name == 'Preserved'
+        assert not doc.custom_middle_name and not doc.custom_surname
         assert doc.city == 'Test city'
         assert doc.applicant_phone_number == '+679-1234567'
         assert customer == before

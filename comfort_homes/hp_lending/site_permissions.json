@@ -1,7 +1,7 @@
 {
  "source": "devcom.syd.frappe.cloud",
- "taken": "2026-12-01 18:25 (Pacific/Fiji)",
- "note": "Role Permission Manager settings (Custom DocPerm) and module profiles as set on devcom on 01-12-2026, with two owner decisions applied (01-12-2026): Loan Officer has no cancel or amend on Loan Application; Loan Officer and Loan Processor can read (and select) Contact. Applied on every install/migrate by hp_site_permissions.ensure(). Users, roles assigned to users and branch restrictions are NOT here: they live in the confidential site configuration file.",
+ "taken": "2026-12-02 19:35 (Pacific/Fiji)",
+ "note": "Role Permission Manager settings (Custom DocPerm) and module profiles as set on devcom on 02-12-2026 19:35, with the owner decisions of 01-12-2026 kept: Loan Officer has no cancel or amend on Loan Application; Loan Officer can read (and select) Contact. Loan Processor's Contact access is devcom's (read, write, create, report, export, share, print, email; set on devcom on 02-12-2026). Applied on every install/migrate by hp_site_permissions.ensure(). Users, roles assigned to users and branch restrictions are NOT here: they live in the confidential site configuration file.",
  "roles": [
   {
    "role_name": "HP Rebuild (Temporary)",
@@ -1136,18 +1136,18 @@
    0,
    1,
    1,
+   1,
+   1,
    0,
    0,
    0,
    0,
+   1,
+   1,
    0,
-   0,
-   0,
-   0,
-   0,
-   0,
-   0,
-   0
+   1,
+   1,
+   1
   ],
   [
    "Contact",
@@ -5552,6 +5552,7 @@
  },
  "decisions": [
   "Loan Application / Loan Officer: cancel and amend removed (owner, 01-12-2026)",
-  "Contact / Loan Officer, Loan Processor: read and select added (owner, 01-12-2026)"
+  "Contact / Loan Officer: read and select added (owner, 01-12-2026)",
+  "Contact / Loan Processor: devcom's access taken as set on 02-12-2026 (read, write, create, report, export, share, print, email)"
  ]
 }

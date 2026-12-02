@@ -42,6 +42,9 @@ def _phone(value):
     return "+679-" + digits if len(digits) == 7 else value
 
 
+NAME_FIELDS = ("custom_first_name", "custom_middle_name", "custom_surname")
+
+
 def _identity(doc):
     """Retain non-financial work previously bundled in the disabled calculator."""
     if doc.get("applicant_type") == "Customer" and doc.get("applicant"):
@@ -70,7 +73,13 @@ def _identity(doc):
                 "custom_province": address.get("state"), "state": address.get("state"),
                 "country": address.get("country") or "Fiji", "zip_code": address.get("pincode"),
             })
+        # 7.1.9: the three name boxes are filled from the customer only together, when all are blank. Filling a
+        # single blank box mixed the customer's name into one typed by staff (ACC-LOAP-2026-00970: First "Ashneel",
+        # Surname "Raman", Middle filled from the joint customer's contact "Sofia Nisha & Ashneel Raman -").
+        fill_names = not any(doc.get(f) for f in NAME_FIELDS)
         for field, value in identity.items():
+            if field in NAME_FIELDS and not fill_names:
+                continue
             if not doc.get(field) and value:
                 _set(doc, field, value)
     parts = [doc.get(f) for f in ("custom_first_name", "custom_middle_name", "custom_surname")]

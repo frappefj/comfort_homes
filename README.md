@@ -25,10 +25,15 @@ client scripts and the web form. There are no site-stored Server Scripts from 7.
 
 ## Deploying
 
-1. Push the release branch and deploy it to devcom from Frappe Cloud, after a backup.
-2. Run `bench migrate` (Frappe Cloud does this on deploy). The 7.1 patch removes the old Server Scripts and the
-   two retired reports before fixtures sync.
-3. Check: Portfolio Control opens; a new Loan Application saves and creates its customer; the public web form
+devcom holds live data (from 02-12-2026). Every build is tested on **flexitestsite.frappe.cloud** first and goes
+to devcom only when the owner says so.
+
+1. Test site: restore a recent devcom backup onto a bench with the app version devcom runs, so the test site starts
+   exactly where devcom is. Then deploy the new build (branch `test`) and migrate, as devcom will.
+   A fresh *install* onto restored data marks the app's patches as done without running them; prefer the upgrade.
+2. Check the build on the test site.
+3. devcom (owner's go-ahead): deploy from Frappe Cloud after a backup; `bench migrate` runs on deploy.
+4. Check: Portfolio Control opens; a new Loan Application saves and creates its customer; the public web form
    loads loan products; HP Conversion Check shows only real differences.
 
 ## Checks before release

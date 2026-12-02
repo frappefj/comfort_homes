@@ -7,7 +7,8 @@ combined customer document pack all fire ``before_print``):
 * Before approval (Draft to Pending Approval, and Rejected or Withdrawn): they do not print.
 * **Approved: review copy.** Watermarked "REVIEW COPY – NOT FOR SIGNING" on every page, no HP number, and the
   date the terms are held until (approval date + 14 days). Loan Processor, Finance Manager or Director only.
-  It is the pre-contract disclosure the customer reads before paying the deposit; it is emailed or handed over,
+  It is the pre-contract disclosure the customer reads before paying the deposit (or, with no deposit, before
+  coming in to sign: 7.1.9 wording); it is emailed or handed over,
   as the customer prefers.
 * **Contract Signing onwards: signing copy**, as before (HP number printed, no watermark).
 
@@ -50,10 +51,25 @@ def can_review(roles):
 	return bool(set(roles) & set(REVIEW_ROLES))
 
 
+def next_step(doc):
+	"""7.1.9: what the customer does next. A zero deposit (the Dec 2026 - Jan 2027 promotion) has nothing to pay."""
+	try:
+		deposit = float(doc.get("custom_flexi_deposit_amount") or 0)
+	except (TypeError, ValueError):
+		deposit = 0
+	if deposit > 0:
+		return _("To go ahead, pay the deposit at the branch; we will then print your contract for signing.")
+	return _("There is no deposit to pay. To go ahead, come to the branch to sign your contract.")
+
+
 # ---------------------------------------------------------------- the print rule
 
 def _requested_format():
-	return (frappe.form_dict or {}).get("format")
+	"""The print format being rendered. Print view, PDF download and frappe.get_print pass it as ``format``;
+	7.1.9: the Desk print preview (frappe.www.printview.get_html_and_style) passes it as ``print_format``, which
+	7.1.8 missed, so the on-screen preview showed contract documents before approval and without the watermark."""
+	form = frappe.form_dict or {}
+	return form.get("format") or form.get("print_format")
 
 
 def _check(doc):
@@ -120,9 +136,8 @@ def email_review_copy(loan_application):
 	message = _(
 		"<p>Dear {0},</p><p>Your Flexi hire purchase application {1} has been approved. Attached for you to read are the "
 		"Hire Purchase Agreement, Schedule 1, the Summary of Financial Obligations and Forms 1 and 2. They are marked "
-		"<b>REVIEW COPY – NOT FOR SIGNING</b>.</p><p>These terms are held until {2}. To go ahead, pay the deposit at "
-		"the branch; we will then print your contract for signing.</p><p>Flexi Purchase</p>"
-	).format(frappe.utils.escape_html(doc.get("applicant_name") or ""), doc.name, until)
+		"<b>REVIEW COPY – NOT FOR SIGNING</b>.</p><p>These terms are held until {2}. {3}</p><p>Flexi Purchase</p>"
+	).format(frappe.utils.escape_html(doc.get("applicant_name") or ""), doc.name, until, next_step(doc))
 	try:
 		frappe.sendmail(recipients=[recipient], subject=_("Your Flexi hire purchase documents to review ({0})").format(doc.name),
 			message=message, attachments=attachments, reference_doctype="Loan Application", reference_name=doc.name)

@@ -119,6 +119,8 @@ fixtures = [
 			# 7.1.8: the dropdowns (Province / City / Suburb) are the only address fields staff fill in
 			"Loan Application-city-hidden",
 			"Loan Application-state-hidden",
+			# 7.1.9: Customer Repayment Preference is the only frequency staff choose
+			"Loan Application-repayment_frequency-hidden",
 		]]],
 	},
 	{
@@ -223,6 +225,7 @@ doc_events = {
 		"before_insert": "comfort_homes.loan_application_workflow.validate_public_application_not_existing_customer",
 		"before_validate": [
 			"comfort_homes.loan_mapping.enforce_repayment_method",
+			"comfort_homes.loan_mapping.sync_repayment_frequency",  # 7.1.9: follows Customer Repayment Preference
 			"comfort_homes.origination.resolve_loan_purpose",
 			"comfort_homes.loan_application_workflow.calculate_financials",
 			"comfort_homes.co_applicant.validate_existing_co_applicant",
