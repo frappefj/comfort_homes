@@ -10,7 +10,7 @@ app_license = "mit"
 # Do not also load that calculation bridge as a Web Form/website asset: multiple
 # copies register competing Currency input listeners and can corrupt a value
 # while a customer is typing it.
-app_include_js = ["/assets/comfort_homes/js/hp_origination_math.js"]
+app_include_js = ["/assets/comfort_homes/js/hp_origination_math.js", "/assets/comfort_homes/js/hp_list_sort_guard.js"]  # 7.1.8 sort guard
 web_include_js = ["/assets/comfort_homes/js/hp_origination_math.js", "/assets/comfort_homes/js/loan_application_branch_filter.js"]
 
 doctype_js = {
@@ -30,6 +30,7 @@ doctype_js = {
         "public/js/hp_document_status.js",
         "public/js/loan_application_co_applicants_panel.js",
         "public/js/hp_application_controls.js",
+		"public/js/hp_review_copy.js",  # 7.1.8
 	]
 }
 extend_doctype_class = {
@@ -115,6 +116,9 @@ fixtures = [
 			"Loan Application-section_break_4-label",
 			"Loan Application-repayment_info-label",
 			"Loan Application-main-field_order",
+			# 7.1.8: the dropdowns (Province / City / Suburb) are the only address fields staff fill in
+			"Loan Application-city-hidden",
+			"Loan Application-state-hidden",
 		]]],
 	},
 	{
@@ -235,6 +239,8 @@ doc_events = {
 		"validate": ["comfort_homes.flexi_events.default_customer_agreements", "comfort_homes.flexi_events.status_display",
 			"comfort_homes.hp_lending.hp_account_number.validate"],  # 7.1.4: HP account number guard
 		"on_update": "comfort_homes.flexi_events.link_documents",
+		# 7.1.8: contract documents by stage (review copy at Approved, signing copy from Contract Signing)
+		"before_print": "comfort_homes.hp_lending.hp_review_copy.before_print",
 	},
 	"ToDo": {
 		"on_update": "comfort_homes.flexi_events.sync_prepared_by",  # 7.1: was a Server Script

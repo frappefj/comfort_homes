@@ -127,7 +127,7 @@ def test_fee_receipt_is_invoice_only_not_emi_or_deposit(env,monkeypatch):
 def test_rollout_document_types_create_missing_only_no_migration_apply(env):
     f,load=env;m=load('hp_lending/hp_rollout.py')
     f.get_all.return_value=[]
-    plans=m.preview();assert len(plans)==6 and all(p['action']=='create' for p in plans)
+    plans=m.preview();assert len(plans)==7 and all(p['action']=='create' for p in plans)
     assert {p['values']['loan_document_type'] for p in plans}==set(m.DOCUMENT_TYPES)
     assert 'ID' not in m.DOCUMENT_TYPES
     f.get_all.return_value=['EXISTING'];f.get_doc.return_value=Row(loan_document_type='DIFFERENT')

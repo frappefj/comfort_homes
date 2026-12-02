@@ -13,7 +13,9 @@ def locations(level="Province", parent=None):
     filters={"country":"Fiji"}
     if level=="Province": filters["is_active"]=1
     if field: filters[field]=parent
-    return [dict(value=r.name,label=r.get(label)) for r in frappe.get_all(level,filters=filters,fields=["name",label],order_by=label+" asc",limit_page_length=1000)]
+    rows=[dict(value=r.name,label=r.get(label)) for r in frappe.get_all(level,filters=filters,fields=["name",label],order_by=label+" asc",limit_page_length=1000)]
+    # 7.1.8: "Other (not listed)" goes last; the customer then types the place in Address Line 2
+    return sorted(rows,key=lambda r:r["label"]=="Other (not listed)")
 
 
 def validate_locations(doc, method=None):

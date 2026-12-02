@@ -126,6 +126,7 @@ def ensure_install_schema():
 	# are business data; the app owns the portable schema only.
 	_ensure_custom_doctype(
 		"Province",
+		autoname="field:province",  # 7.1.8 readable names
 		fields=[
 			_schema_field("province", "Data", "Province", reqd=1, in_list_view=1),
 			_schema_field("province_code", "Data", "Province Code"),
@@ -136,6 +137,7 @@ def ensure_install_schema():
 	)
 	_ensure_custom_doctype(
 		"City",
+		autoname="field:city_name",
 		fields=[
 			_schema_field("city_name", "Data", "City", reqd=1, in_list_view=1),
 			_schema_field("country", "Link", "Country", options="Country"),
@@ -144,6 +146,7 @@ def ensure_install_schema():
 	)
 	_ensure_custom_doctype(
 		"Suburb",
+		autoname="format:{suburb_name}, {city}",
 		fields=[
 			_schema_field("suburb_name", "Data", "Suburb", reqd=1, in_list_view=1),
 			_schema_field("city", "Link", "City", options="City"),
@@ -740,8 +743,10 @@ def inject_loan_application_duplicate_check():
 def setup_after_sync():
 	"""Final app-owned configuration, only after schema and fixture import.
 
-	No business masters, financial postings, user assignments or permission-matrix
-	application belong here. Exceptions must propagate to the install/migrate log.
+	No business masters, financial postings or user assignments belong here. Role
+	permissions and module profiles are the exception (7.1.8): they come from the
+	app's snapshot (hp_site_permissions). Exceptions must propagate to the
+	install/migrate log.
 	"""
 	from comfort_homes.co_applicant import (
 		ensure_loan_application_fields, configure_co_applicant_profile,
@@ -754,6 +759,15 @@ def setup_after_sync():
 	# 7.1.6: reconciliation codes on the company bank accounts (BREC-<code>-<year>-####)
 	from comfort_homes.hp_lending.hp_reconciliation_setup import ensure_bank_codes
 	ensure_bank_codes()
+	# 7.1.8: Role Permission Manager settings and module profiles from the devcom snapshot
+	from comfort_homes.hp_lending.hp_site_permissions import ensure as ensure_site_permissions
+	ensure_site_permissions()
+	# 7.1.8: standard upload document types (CIRA Report and the rest), created only if missing
+	from comfort_homes.hp_lending.hp_rollout import ensure_document_types
+	ensure_document_types()
+	# 7.1.8: Fiji places for the address dropdowns (Viti Levu and Vanua Levu), created only if missing
+	from comfort_homes.hp_lending.hp_locations import ensure_locations
+	ensure_locations()
 	return setup_web_form_and_print_formats()
 
 
