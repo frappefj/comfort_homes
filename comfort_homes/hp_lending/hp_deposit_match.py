@@ -87,12 +87,15 @@ def _dealt_with(row):
 		or status.startswith("Already ") or status.startswith("Before cut-over"))
 
 
-def check_row(row, ledger, company=None):
-	"""Mark one statement row; returns "match", "check" or None.  Never posts anything."""
+def check_row(row, ledger, company=None, taken=()):
+	"""Mark one statement row; returns "match", "check" or None.  Never posts anything.
+
+	``taken``: deposit receipts already matched to other lines of the same reconciliation (not saved yet)."""
 	if _dealt_with(row):
 		return None
-	outcome, found = choose(candidates(ledger, row.transaction_date, row.amount, company, row.get("name")),
-		row.get("customer"))
+	found_rows = [c for c in candidates(ledger, row.transaction_date, row.amount, company, row.get("name"))
+		if c.get("name") not in set(taken or ())]
+	outcome, found = choose(found_rows, row.get("customer"))
 	if outcome == "match":
 		values = {"selected": 0, "status": MATCHED.format(found),
 			"allocation": _("Deposit receipted on the application as {0}; not posted again.").format(found)}
@@ -105,12 +108,18 @@ def check_row(row, ledger, company=None):
 	return outcome
 
 
+def taken_in(doc, row=None):
+	"""Deposit receipts matched to the other lines of this reconciliation."""
+	return {r.get("deposit_payment_entry") for r in doc.transactions
+		if r.get("deposit_payment_entry") and (row is None or r.get("name") != row.get("name"))}
+
+
 def mark_rows(doc, ledger=None):
 	"""After an import: compare every open line with the deposit receipts and recount the summary."""
 	ledger = ledger or frappe.db.get_value("Bank Account", doc.bank_account, "account")
 	found = 0
-	for row in doc.transactions:
-		if check_row(row, ledger, doc.get("company")):
+	for row in doc.transactions:  # every line is checked (no early stop)
+		if check_row(row, ledger, doc.get("company"), taken_in(doc, row)):
 			found += 1
 	if found:
 		ready = sum(1 for row in doc.transactions if cint(row.get("selected")))

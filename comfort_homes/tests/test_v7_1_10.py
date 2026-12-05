@@ -115,6 +115,10 @@ def test_joint_annual_income_is_twelve_times_the_monthly(origination, monkeypatc
 	m.apply_joint_assessment(doc, {"income_exact": 2042.99, "obligations_exact": 1278.33}, {}, {})
 	assert float(doc.custom_hp_joint_monthly_income) == 6117.71
 	assert float(doc.custom_hp_joint_annual_income) == 73412.52
+	# flexitestsite 05-12-2026: own income 2514.3517 + 4074.72 shows 6589.07 a month; the year must read 79068.84
+	m.apply_joint_assessment(doc, {"income_exact": 2514.3517, "obligations_exact": 0.0}, {}, {})
+	assert float(doc.custom_hp_joint_monthly_income) == 6589.07
+	assert float(doc.custom_hp_joint_annual_income) == 79068.84
 	monkeypatch.setitem(sys.modules, "comfort_homes.print_helpers", SimpleNamespace(get_co_applicants=lambda doc: []))
 	m.apply_joint_assessment(doc, {"income_exact": 2042.99, "obligations_exact": 0.0}, {}, {"custom_flexi_eligibility_status": "Achieved"})
 	assert doc.custom_hp_joint_annual_income == 0
@@ -271,9 +275,9 @@ def test_deposit_warns_when_the_money_was_already_posted(dm):
 
 def test_reconciliation_wiring():
 	api = (ROOT / "api.py").read_text()
-	assert "hp_deposit_match.check_row(row, ledger, doc.get(\"company\"))" in api            # import
+	assert "hp_deposit_match.mark_rows(doc, ledger)" in api                                  # bank import
 	assert "hp_deposit_match.mark_rows(doc)" in api                                         # M-PAiSA import
-	assert "hp_deposit_match.check_row(row, account, doc.company or DEFAULT_COMPANY)" in api  # posting re-check
+	assert "hp_deposit_match.check_row(row, account, doc.company or DEFAULT_COMPANY, hp_deposit_match.taken_in(doc, row))" in api  # posting re-check
 	assert 'return f"Already matched to deposit ({parent}): {r.deposit_payment_entry}"' in api
 	assert '"deposit_cleared": 1' in api                                                    # put back = Accounts' decision
 	hooks = (ROOT / "hooks.py").read_text()
@@ -283,3 +287,30 @@ def test_reconciliation_wiring():
 	assert fields["deposit_payment_entry"]["options"] == "Payment Entry" and fields["deposit_payment_entry"]["read_only"] == 1
 	assert fields["deposit_cleared"]["fieldtype"] == "Check"
 	assert dt["modified"] >= "2026-12-05"
+
+
+def test_every_line_is_checked_and_a_deposit_is_matched_once_per_file(dm):
+	"""flexitestsite 05-12-2026: the import stopped after the first match, and a second $321 line in the same
+	file could point at the deposit already matched above it."""
+	f, m = dm
+	pe = Model(name="ACC-PAY-2026-00008", party="Roselina Trisha Saverio - 1", posting_date=date(2026, 11, 21))
+	f.db.sql = lambda q, v=None, as_dict=False: [pe] if "FROM `tabPayment Entry`" in q else []
+	f.db.get_value = Mock(return_value=BSP)
+	first = _row(name="r1", transaction_date="2026-11-22")
+	second = _row(name="r2", transaction_date="2026-11-23")            # same customer, same amount
+	third = _row(name="r3", transaction_date="2026-11-23", customer=None, loan=None)
+	doc = Model(bank_account="BSP Flexi 87349722 - BSP", company="Comfort", transactions=[first, second, third],
+		imported_transactions=3)
+	assert m.mark_rows(doc) == 1
+	assert first.deposit_payment_entry == "ACC-PAY-2026-00008"
+	assert second.status == "Ready" and second.selected == 1 and not second.get("deposit_payment_entry")
+	assert third.status == "Ready"     # checked, and the only deposit is already that first line
+
+
+def test_a_line_matched_to_a_deposit_is_never_posted_even_if_ticked():
+	api = (ROOT / "api.py").read_text()
+	loop = api.split("def create_repayments(doc, row_names=None):")[1]
+	guard = loop.index('if row.get("deposit_payment_entry"):  # 7.1.10')
+	assert guard < loop.index("allocate_receipt(loan")
+	assert "hp_deposit_match.taken_in(doc, row)" in loop
+	assert "if hp_deposit_match.mark_rows(doc, ledger):" in api

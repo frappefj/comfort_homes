@@ -750,7 +750,7 @@ def import_statement(doc, mapping):
 	# 7.1.10: a line that is a deposit already receipted on an application is never posted again.
 	from comfort_homes.hp_lending import hp_deposit_match
 	ledger = frappe.db.get_value("Bank Account", doc.bank_account, "account")
-	if any(hp_deposit_match.check_row(row, ledger, doc.get("company")) for row in list(doc.transactions)):
+	if hp_deposit_match.mark_rows(doc, ledger):  # every line, deposits matched once per file
 		ready = sum(1 for row in doc.transactions if cint(row.selected))
 		review = imported - ready
 	doc.update({"status": "Imported", "imported_transactions": imported, "ready_transactions": ready, "review_transactions": review})
@@ -799,6 +799,10 @@ def create_repayments(doc, row_names=None):
 			row.selected = 0
 			skipped += 1
 			continue
+		if row.get("deposit_payment_entry"):  # 7.1.10: this line is a deposit already receipted; never posted
+			row.selected = 0
+			skipped += 1
+			continue
 		pre_cutover = bool(row.transaction_date and getdate(row.transaction_date) < cutover)
 		if pre_cutover and not include_pre_cutover(doc):
 			row.update({"selected": 0, "status": "Before cut-over (MYOB)"})
@@ -830,7 +834,7 @@ def create_repayments(doc, row_names=None):
 			continue
 		# 7.1.10: checked again here, in case the deposit was receipted after the statement was imported.
 		from comfort_homes.hp_lending import hp_deposit_match
-		if hp_deposit_match.check_row(row, account, doc.company or DEFAULT_COMPANY):
+		if hp_deposit_match.check_row(row, account, doc.company or DEFAULT_COMPANY, hp_deposit_match.taken_in(doc, row)):
 			skipped += 1
 			continue
 		# A staff member can manually select a loan for a matched customer. That

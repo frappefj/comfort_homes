@@ -220,7 +220,8 @@ def apply_joint_assessment(doc, profile, contract, primary):
         joint = joint_profile(profile, co_applicants)
         values = assessment_values(joint, contract, doc.get("custom_flexi_selected_dsr"), doc.get("custom_flexi_payment_period"))
         _set(doc, "custom_hp_joint_monthly_income", money(joint["income_exact"]))
-        _set(doc, "custom_hp_joint_annual_income", money(joint["income_exact"] * 12))  # 7.1.10: display only
+        # 7.1.10: display only; the shown monthly figure × 12, so it always agrees with what staff work out
+        _set(doc, "custom_hp_joint_annual_income", money(money(joint["income_exact"]) * 12))
         _set(doc, "custom_hp_joint_monthly_obligations", money(joint["obligations_exact"]))
         _set(doc, "custom_hp_joint_post_dsr", values["custom_flexi_post_dsr"])
         _set(doc, "custom_hp_decision_eligibility", values["custom_flexi_eligibility_status"])
