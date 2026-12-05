@@ -296,9 +296,10 @@ def test_every_line_is_checked_and_a_deposit_is_matched_once_per_file(dm):
 	pe = Model(name="ACC-PAY-2026-00008", party="Roselina Trisha Saverio - 1", posting_date=date(2026, 11, 21))
 	f.db.sql = lambda q, v=None, as_dict=False: [pe] if "FROM `tabPayment Entry`" in q else []
 	f.db.get_value = Mock(return_value=BSP)
-	first = _row(name="r1", transaction_date="2026-11-22")
-	second = _row(name="r2", transaction_date="2026-11-23")            # same customer, same amount
-	third = _row(name="r3", transaction_date="2026-11-23", customer=None, loan=None)
+	# lines of a new import have no name yet (flexitestsite 05-12-2026: both $425 lines took one deposit)
+	first = _row(name=None, transaction_date="2026-11-22")
+	second = _row(name=None, transaction_date="2026-11-23")            # same customer, same amount
+	third = _row(name=None, transaction_date="2026-11-23", customer=None, loan=None)
 	doc = Model(bank_account="BSP Flexi 87349722 - BSP", company="Comfort", transactions=[first, second, third],
 		imported_transactions=3)
 	assert m.mark_rows(doc) == 1

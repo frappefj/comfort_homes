@@ -110,8 +110,9 @@ def check_row(row, ledger, company=None, taken=()):
 
 def taken_in(doc, row=None):
 	"""Deposit receipts matched to the other lines of this reconciliation."""
+	# Compared by object, not by name: lines of a new import have no name until the reconciliation is saved.
 	return {r.get("deposit_payment_entry") for r in doc.transactions
-		if r.get("deposit_payment_entry") and (row is None or r.get("name") != row.get("name"))}
+		if r.get("deposit_payment_entry") and r is not row}
 
 
 def mark_rows(doc, ledger=None):
