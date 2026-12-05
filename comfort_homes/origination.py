@@ -45,6 +45,17 @@ def _phone(value):
 NAME_FIELDS = ("custom_first_name", "custom_middle_name", "custom_surname")
 
 
+def postcode_number(value):
+    """7.1.10: ZIP Code on the application is an Int field. The address postcode is text; copy it as a number,
+    and not at all when it is blank or 0. Copying the text "0" into a 0 field changed the value's type on every
+    save, so the assessment check always saw a change (ACC-LOAP-2026-00970, 03-12-2026)."""
+    try:
+        number = int(str(value or "").strip() or 0)
+    except ValueError:
+        return None
+    return number or None
+
+
 def _identity(doc):
     """Retain non-financial work previously bundled in the disabled calculator."""
     if doc.get("applicant_type") == "Customer" and doc.get("applicant"):
@@ -71,7 +82,7 @@ def _identity(doc):
                 "address_line_1": address.get("address_line1"), "address_line_2": address.get("address_line2"),
                 "custom_new_city": address.get("city"), "city": address.get("city"),
                 "custom_province": address.get("state"), "state": address.get("state"),
-                "country": address.get("country") or "Fiji", "zip_code": address.get("pincode"),
+                "country": address.get("country") or "Fiji", "zip_code": postcode_number(address.get("pincode")),
             })
         # 7.1.9: the three name boxes are filled from the customer only together, when all are blank. Filling a
         # single blank box mixed the customer's name into one typed by staff (ACC-LOAP-2026-00970: First "Ashneel",
@@ -209,11 +220,13 @@ def apply_joint_assessment(doc, profile, contract, primary):
         joint = joint_profile(profile, co_applicants)
         values = assessment_values(joint, contract, doc.get("custom_flexi_selected_dsr"), doc.get("custom_flexi_payment_period"))
         _set(doc, "custom_hp_joint_monthly_income", money(joint["income_exact"]))
+        _set(doc, "custom_hp_joint_annual_income", money(joint["income_exact"] * 12))  # 7.1.10: display only
         _set(doc, "custom_hp_joint_monthly_obligations", money(joint["obligations_exact"]))
         _set(doc, "custom_hp_joint_post_dsr", values["custom_flexi_post_dsr"])
         _set(doc, "custom_hp_decision_eligibility", values["custom_flexi_eligibility_status"])
     else:
-        for field in ("custom_hp_joint_monthly_income", "custom_hp_joint_monthly_obligations", "custom_hp_joint_post_dsr"):
+        for field in ("custom_hp_joint_monthly_income", "custom_hp_joint_annual_income",
+                      "custom_hp_joint_monthly_obligations", "custom_hp_joint_post_dsr"):
             _set(doc, field, 0)
         _set(doc, "custom_hp_decision_eligibility", primary["custom_flexi_eligibility_status"])
 

@@ -81,6 +81,15 @@ def default_repayment_mode(doc, method=None):
 # Loan Application
 # ---------------------------------------------------------------------------
 
+def postcode_text(value):
+	"""7.1.10: the address postcode for an application's ZIP Code (an Int field, 0 when blank): blank, never "0"."""
+	try:
+		number = int(str(value or "").strip() or 0)
+	except ValueError:
+		return str(value).strip()
+	return str(number) if number else ""
+
+
 @as_server_script
 def create_customer(doc, method=None):
 	"""Was server script "Flexi Create Customer From Loan Application" (Before Validate).
@@ -121,7 +130,7 @@ def create_customer(doc, method=None):
 		address.city = address_city
 		address.state = address_state
 		address.country = doc.country or "Fiji"
-		address.pincode = doc.zip_code
+		address.pincode = postcode_text(doc.zip_code)  # 7.1.10: never "0" (it looped the assessment check)
 		address.append("links", {"link_doctype": "Customer", "link_name": customer.name})
 		address.save(ignore_permissions=True)
 		customer.customer_primary_address = address.name

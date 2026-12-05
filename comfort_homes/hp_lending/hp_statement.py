@@ -21,6 +21,9 @@ from comfort_homes.hp_lending import hp_math as m
 from comfort_homes.hp_lending import hp_settings as s
 
 PRINT_FORMAT = "HP Statement of Account"
+# 7.1.10: company contact shown on every statement and in the statement email (owner, 05-12-2026)
+CONTACT_PHONE = "9996559"
+CONTACT_EMAIL = "asitha@comforthomefurnishing.com"
 ROLES = ("Accounts Manager", "Accounts Officer", "Finance Manager", "Loan Manager", "Loan Officer", "System Manager")
 
 
@@ -75,6 +78,23 @@ def payment_method(account, mode=None):
 	if name:
 		return _("Bank transfer")
 	return mode or ""
+
+
+def address_lines(address):
+	"""Pure (7.1.10): the customer's address lines, each shown once.
+
+	Address line 2 often repeats the town ("Suva" on line 2 and as the city), which printed it twice.
+	Lines equal to an earlier line, ignoring case and spaces, are left out."""
+	if not address:
+		return []
+	lines, seen = [], set()
+	for value in (address.get("address_line1"), address.get("address_line2"), address.get("city"), address.get("state")):
+		text = " ".join(str(value or "").split())
+		key = text.casefold()
+		if text and key not in seen:
+			seen.add(key)
+			lines.append(text)
+	return lines
 
 
 def contract_summary(app, contract_total):
@@ -265,7 +285,8 @@ def statement_data(loan_name, from_date=None, to_date=None):
 		"tin": customer.get("tax_id"),
 		"converted": bool(app.get("custom_hp_converted")) if app else bool(loan.get("custom_hp_converted")),
 		"customer": customer.get("customer_name") or loan.applicant_name or loan.applicant,
-		"address": [x for x in ([address.address_line1, address.address_line2, address.city, address.state] if address else []) if x],
+		"address": address_lines(address),
+		"contact_phone": CONTACT_PHONE, "contact_email": CONTACT_EMAIL,
 		"card_id": app.get("custom_card_id") if app else None,
 		"hp_account": (app.get("custom_flexi_hp_account_number") if app else None),
 		"contract_date": loan.posting_date, "term_months": app.get("custom_flexi_term_months") if app else None,
@@ -329,7 +350,9 @@ def issue_statements(loans, from_date, to_date, label):
 			if data["email"]:
 				frappe.sendmail(recipients=[data["email"]], subject=_("Your Flexible Purchase statement {0} ({1})").format(label, loan),
 					message=_("Dear {0},<br><br>Please find attached your hire purchase statement for {1} to {2}.<br><br>"
-						"Comfort Home Furnishing Pte Limited T/A Flexible Purchase").format(data["customer"], from_date, to_date),
+						"Questions about your account: phone {3} or email {4}.<br><br>"
+						"Comfort Home Furnishing Pte Limited T/A Flexible Purchase").format(data["customer"], from_date, to_date,
+						CONTACT_PHONE, CONTACT_EMAIL),
 					attachments=[{"fname": name, "fcontent": pdf}], reference_doctype="Loan", reference_name=loan, delayed=True)
 			frappe.db.commit()
 		except Exception:

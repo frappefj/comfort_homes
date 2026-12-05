@@ -36,6 +36,16 @@ to devcom only when the owner says so.
 4. Check: Portfolio Control opens; a new Loan Application saves and creates its customer; the public web form
    loads loan products; HP Conversion Check shows only real differences.
 
+## Before every build (read only on devcom)
+
+1. Permissions: take a fresh snapshot of Role Permission Manager rules and module profiles from devcom into
+   `hp_lending/site_permissions.json`; report every difference to the owner before building.
+2. Custom fields: compare devcom's Custom Field records with `fixtures/custom_field.json` (type, label, options,
+   default, hidden/required/read-only and the other properties; position `insert_after` is left out because the
+   app re-orders fields after migrate). Report every field changed on devcom, missing on devcom or added there,
+   and agree with the owner which changes go into the build. A change made on the site to an app field is
+   undone by the next migrate unless the build carries it.
+
 ## Checks before release
 
 ```

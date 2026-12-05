@@ -206,7 +206,8 @@ def test_frequency_follows_the_customer_preference(mapping):
 
 def test_frequency_left_alone_where_it_should_be(mapping):
 	f, m = mapping
-	for doc in (_application(custom_flexi_payment_period="Bi-monthly", repayment_frequency="Monthly"),
+	# 7.1.10: Bi-monthly is refused on a draft (test_v7_1_10); submitted and converted records are left alone
+	for doc in (_application(custom_flexi_payment_period="Bi-monthly", repayment_frequency="Monthly", docstatus=1),
 			_application(custom_flexi_payment_period="Weekly", repayment_frequency="Monthly", docstatus=1),
 			_application(custom_flexi_payment_period="Weekly", repayment_frequency="Monthly", custom_hp_converted=1),
 			_application(custom_flexi_payment_period="Weekly", repayment_frequency="Monthly", company="Other Co"),

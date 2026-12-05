@@ -169,6 +169,10 @@ def sync_repayment_frequency(doc, method=None):
 		return
 	if doc.get("company") and doc.company != COMPANY:
 		return
+	if doc.get("custom_flexi_payment_period") == "Bi-monthly":
+		# 7.1.10: Lending has no twice-monthly schedule, so the option was removed (owner, 03-12-2026).
+		frappe.throw(frappe._("Bi-monthly is no longer offered. Choose Weekly, Fortnightly or Monthly in Customer "
+			"Repayment Preference."), title=frappe._("Repayment frequency"))
 	frequency = FREQUENCY_MAP.get(doc.get("custom_flexi_payment_period"))
 	if frequency and doc.get("repayment_frequency") != frequency:
 		doc.repayment_frequency = frequency

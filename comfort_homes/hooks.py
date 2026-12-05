@@ -178,7 +178,8 @@ doc_events = {
         "validate": "comfort_homes.hp_lending.hp_service_fees.validate",
         "before_submit": "comfort_homes.hp_lending.hp_service_fees.before_submit",
     },
-    "Payment Entry": {"before_submit": "comfort_homes.hp_lending.hp_service_fees.validate_receipt"},
+    "Payment Entry": {"before_submit": ["comfort_homes.hp_lending.hp_service_fees.validate_receipt",
+        "comfort_homes.hp_lending.hp_deposit_match.validate_deposit_receipt"]},  # 7.1.10
 	"Loan Customer Agreement": {
 		"before_save": "comfort_homes.document_controls.validate_agreement",
 	},

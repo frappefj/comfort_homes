@@ -46,8 +46,15 @@ PROFILE_TABLES = {'custom_flexi_income_entries': ('income_type', 'description', 
                   'custom_flexi_finance_obligations': ('obligation_type', 'provider', 'amount', 'frequency', 'status')}
 
 
+def _number_text(value):
+    """7.1.10: an Int field can hold the text "0" in memory and 0 once saved; compare both as numbers."""
+    if isinstance(value, str) and value.strip().lstrip('-').isdigit():
+        return int(value.strip())
+    return value
+
+
 def _fields(doc, names):
-    return {name: doc.get(name) for name in names}
+    return {name: (_number_text(doc.get(name)) if name == 'zip_code' else doc.get(name)) for name in names}
 
 
 def _table(doc, name, fields):

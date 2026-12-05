@@ -8,7 +8,7 @@ from io import BytesIO, StringIO
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, today
+from frappe.utils import cint, flt, getdate, today
 
 
 DEFAULT_COMPANY = "Comfort Home Furnishing PTE Limited"
@@ -85,6 +85,13 @@ def _excluded_column():
 	return "r.exclude_reason" if has_column and has_column("Loan Bank Reconciliation Item", "exclude_reason") else "NULL AS exclude_reason"
 
 
+def _deposit_column():
+	"""7.1.10: lines matched to a deposit receipt count as dealt with; older sites have no column until migrate."""
+	has_column = getattr(frappe.db, "has_column", None)
+	return ("r.deposit_payment_entry" if has_column and has_column("Loan Bank Reconciliation Item", "deposit_payment_entry")
+		else "NULL AS deposit_payment_entry")
+
+
 def already_reconciled(doc_name, bank_account, transaction_date, amount, description, occurrence=0):
 	"""7.1.4: where this statement line was already dealt with in another reconciliation, else "".
 
@@ -96,10 +103,10 @@ def already_reconciled(doc_name, bank_account, transaction_date, amount, descrip
 	if not ident or not transaction_date:
 		return ""
 	rows = frappe.db.sql(
-		"""SELECT r.parent, r.idx, r.description, r.loan_repayment, r.credit_entry, r.fee_payment, {excluded}
+		"""SELECT r.parent, r.idx, r.description, r.loan_repayment, r.credit_entry, r.fee_payment, {excluded}, {deposit}
 		   FROM `tabLoan Bank Reconciliation Item` r JOIN `tabLoan Bank Reconciliation` p ON p.name = r.parent
 		   WHERE r.parent != %s AND p.bank_account = %s AND r.transaction_date = %s AND ABS(r.amount - %s) < 0.005
-		   ORDER BY p.creation, r.idx""".format(excluded=_excluded_column()),
+		   ORDER BY p.creation, r.idx""".format(excluded=_excluded_column(), deposit=_deposit_column()),
 		(doc_name or "", bank_account, transaction_date, amount), as_dict=True)
 	by_parent = {}
 	for r in rows:
@@ -116,6 +123,8 @@ def already_reconciled(doc_name, bank_account, transaction_date, amount, descrip
 				return f"Already paid fees ({parent}): {r.fee_payment}"
 			if r.get("exclude_reason"):
 				return f"Already excluded ({parent}): {r.exclude_reason}"
+			if r.get("deposit_payment_entry"):  # 7.1.10
+				return f"Already matched to deposit ({parent}): {r.deposit_payment_entry}"
 	text = str(description or "").strip()
 	journals = frappe.db.sql(
 		"""SELECT name FROM `tabJournal Entry` WHERE docstatus = 1 AND posting_date = %s
@@ -625,9 +634,18 @@ def exclude_rows(doc, row_names, reason, note=None):
 def include_rows(doc, row_names):
 	"""7.1.7: undo an exclusion; the line goes back to review."""
 	wanted, done = set(row_names or []), 0
+	from comfort_homes.hp_lending import hp_deposit_match
 	for row in doc.transactions:
 		if row.name in wanted and (row.get("exclude_reason") or row.status == EXCLUDED):
 			row.update({"exclude_reason": None, "exclude_note": None, "allocation": None,
+				"status": "Ready" if row.loan and row.customer else "Unmatched"})
+			done += 1
+		elif row.name in wanted and not (row.loan_repayment or row.get("credit_entry") or row.get("fee_payment")) and (
+				row.get("deposit_payment_entry") or str(row.status or "").startswith(hp_deposit_match.MATCHED.split("{")[0])
+				or row.status == hp_deposit_match.CHECK):
+			# 7.1.10: Accounts decided the line is not that deposit; it is not checked against deposits again.
+			row.update({"deposit_payment_entry": None, "deposit_cleared": 1,
+				"allocation": f"Not a deposit: checked by {frappe.session.user} on {frappe.utils.today()}",
 				"status": "Ready" if row.loan and row.customer else "Unmatched"})
 			done += 1
 	posted, status = reconciliation_status(doc)
@@ -678,7 +696,13 @@ def import_statement(doc, mapping):
 	from comfort_homes.hp_lending.hp_collections import cutover_date
 
 	if hp_mpaisa.is_statement(tables):
-		return hp_mpaisa.import_rows(doc, tables, statement_hash)
+		result = hp_mpaisa.import_rows(doc, tables, statement_hash)
+		from comfort_homes.hp_lending import hp_deposit_match
+		if hp_deposit_match.mark_rows(doc):  # 7.1.10: deposits already receipted on applications
+			doc.save()
+			if isinstance(result, dict):
+				result.update({"ready": doc.ready_transactions, "review": doc.review_transactions})
+		return result
 	cutover = cutover_date()
 	mapping = dict(mapping or tables[0]["mapping"])
 	mapping.setdefault("detail", tables[0]["mapping"].get("detail", ""))  # 7.1.5: the screen does not ask for it
@@ -723,6 +747,12 @@ def import_statement(doc, mapping):
 			ready += selected; review += int(not selected)
 			doc.append("transactions", {"statement_transaction_key": key, "transaction_date": transaction_date, "description": description, "amount": amount, "customer_card_id": card_id, "customer": customer, "suggested_loan": loan, "loan": loan, "selected": selected, "status": status})
 			imported += 1
+	# 7.1.10: a line that is a deposit already receipted on an application is never posted again.
+	from comfort_homes.hp_lending import hp_deposit_match
+	ledger = frappe.db.get_value("Bank Account", doc.bank_account, "account")
+	if any(hp_deposit_match.check_row(row, ledger, doc.get("company")) for row in list(doc.transactions)):
+		ready = sum(1 for row in doc.transactions if cint(row.selected))
+		review = imported - ready
 	doc.update({"status": "Imported", "imported_transactions": imported, "ready_transactions": ready, "review_transactions": review})
 	doc.save()
 	return {"imported": imported, "ready": ready, "review": review, "format": filename}
@@ -796,6 +826,11 @@ def create_repayments(doc, row_names=None):
 			occurrence_index(doc.transactions, row))
 		if done:
 			row.update({"selected": 0, "status": done})
+			skipped += 1
+			continue
+		# 7.1.10: checked again here, in case the deposit was receipted after the statement was imported.
+		from comfort_homes.hp_lending import hp_deposit_match
+		if hp_deposit_match.check_row(row, account, doc.company or DEFAULT_COMPANY):
 			skipped += 1
 			continue
 		# A staff member can manually select a loan for a matched customer. That

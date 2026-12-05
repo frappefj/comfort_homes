@@ -1,7 +1,7 @@
 {
  "source": "devcom.syd.frappe.cloud",
- "taken": "2026-12-02 19:35 (Pacific/Fiji)",
- "note": "Role Permission Manager settings (Custom DocPerm) and module profiles as set on devcom on 02-12-2026 19:35, with the owner decisions of 01-12-2026 kept: Loan Officer has no cancel or amend on Loan Application; Loan Officer can read (and select) Contact. Loan Processor's Contact access is devcom's (read, write, create, report, export, share, print, email; set on devcom on 02-12-2026). Applied on every install/migrate by hp_site_permissions.ensure(). Users, roles assigned to users and branch restrictions are NOT here: they live in the confidential site configuration file.",
+ "taken": "2026-12-05 12:40 (Pacific/Fiji)",
+ "note": "Role Permission Manager settings (Custom DocPerm) and module profiles as set on devcom on 05-12-2026 12:40, with the owner decisions of 01-12-2026 kept: Loan Officer has no cancel or amend on Loan Application; Loan Officer can read (and select) Contact. Loan Processor's Contact access is devcom's (read, write, create, report, export, share, print, email; set on devcom on 02-12-2026). Applied on every install/migrate by hp_site_permissions.ensure(). Users, roles assigned to users and branch restrictions are NOT here: they live in the confidential site configuration file.",
  "roles": [
   {
    "role_name": "HP Rebuild (Temporary)",
@@ -434,20 +434,20 @@
    "Loan Processor",
    0,
    0,
-   0,
+   1,
+   1,
    1,
    1,
    0,
    0,
    0,
    0,
-   0,
+   1,
    1,
    0,
-   0,
-   0,
    1,
-   0
+   1,
+   1
   ],
   [
    "Co-Applicant",
@@ -5553,6 +5553,7 @@
  "decisions": [
   "Loan Application / Loan Officer: cancel and amend removed (owner, 01-12-2026)",
   "Contact / Loan Officer: read and select added (owner, 01-12-2026)",
-  "Contact / Loan Processor: devcom's access taken as set on 02-12-2026 (read, write, create, report, export, share, print, email)"
+  "Contact / Loan Processor: devcom's access taken as set on 02-12-2026 (read, write, create, report, export, share, print, email)",
+  "Co-Applicant / Loan Processor: devcom's access taken as set on 04-12-2026 (select, read, write, create, report, export, share, print, email)"
  ]
 }
